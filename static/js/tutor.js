@@ -17,7 +17,9 @@
     let s;
     try { s = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { s = null; }
     // last = diagnosis jawaban terakhir per soal {x, y, kind}, dipakai sebagai konteks AI
-    return Object.assign({ solved: {}, attempts: {}, hints: {}, reflections: {}, last: {}, current: null }, s || {});
+    // phase = fase RMT per soal {cur, done[], focus}; wrongTimes = waktu jawaban salah (indikasi coba-coba)
+    return Object.assign({ solved: {}, attempts: {}, hints: {}, reflections: {}, last: {}, phase: {}, wrongTimes: {},
+      current: null }, s || {});
   })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* penuh/diblokir */ } };
 
@@ -147,7 +149,7 @@
     renderLevels();
     resetChat();
     draw();
-    RMT.set(null);
+    RMT.render();
   }
 
   function showFeedback(ok, text) {
@@ -195,6 +197,8 @@
       const reason = $("ansReason") ? $("ansReason").value.trim() : "";
       if (r.correct) {
         store.solved[cur.id] = [x, y];
+        // Output: jawaban benar; tahap lengkap bila siswa juga mengungkapkan alasannya
+        RMT.set("output", { focus: null, complete: !!reason });
         showFeedback(true, reason && CFG.status.mode !== "off"
           ? "Tepat sekali! Kak Lyz akan menanggapi alasanmu di kolom percakapan." : r.feedback);
         showReflection();
@@ -203,7 +207,10 @@
           window.LYZ.toast(ic("sparkle") + " Level " + (cur.level + 1) + " terbuka!", "", true);
         }
       } else {
-        showFeedback(false, r.feedback);
+        // diagnosis fase (kemungkinan) - kembali ke fase yang perlu diperkuat
+        if (r.phase) RMT.set(r.phase, { back: true, focus: r.phase });
+        const te = noteWrong();
+        showFeedback(false, r.feedback + (te ? " Coba berhenti menebak sebentar: tulis dulu langkahmu satu per satu." : ""));
       }
       save(); renderProgress(); draw();
       discussReason(x, y, r.correct, reason);
@@ -220,11 +227,12 @@
       const r = await post("/api/tutor/hint", { problem_id: cur.id, step });
       const li = document.createElement("li");
       li.dataset.step = step;
-      li.innerHTML = "<b>Petunjuk " + (step + 1) + "</b> " + esc(r.hint);
+      const stage = RMT.byId(r.phase);
+      li.innerHTML = "<b>Petunjuk " + (step + 1) + (stage ? " · " + esc(stage.name) : "") + "</b> " + esc(r.hint);
       // urutkan (permintaan bisa selesai tidak berurutan)
       const after = [...$("hintList").children].find((c) => Number(c.dataset.step) > step);
       $("hintList").insertBefore(li, after || null);
-      if (!silent) li.classList.add("new");
+      if (!silent) { li.classList.add("new"); if (r.phase) RMT.set(r.phase); }
     } catch (err) {
       if (!silent) showFeedback(false, err.message);
       throw err;
@@ -269,9 +277,20 @@
       "Ceritakan dulu: apa yang kamu ketahui dari soal ini, dan apa yang ditanyakan?");
   }
   function tutorState() {
-    const st = { attempts: store.attempts[cur.id] || 0, hints: store.hints[cur.id] || 0, solved: !!store.solved[cur.id] };
+    const st = { attempts: store.attempts[cur.id] || 0, hints: store.hints[cur.id] || 0, solved: !!store.solved[cur.id],
+      phase: RMT.phase().cur, trial_error: isTrialError() };
     if (lastCheck) { st.last = [lastCheck.x, lastCheck.y]; st.kind = lastCheck.kind; }
     return st;
+  }
+  // indikasi coba-coba (fase Output, Bab 4.3): beberapa jawaban salah dalam waktu singkat
+  function recentWrong() {
+    const win = (CFG.trialError.within_seconds || 90) * 1000, now = Date.now();
+    return (store.wrongTimes[cur.id] || []).filter((t) => now - t < win);
+  }
+  function isTrialError() { return !store.solved[cur.id] && recentWrong().length >= CFG.trialError.wrong_attempts; }
+  function noteWrong() {
+    store.wrongTimes[cur.id] = recentWrong().concat(Date.now()).slice(-10);
+    return isTrialError();
   }
   // Alasan siswa ikut dievaluasi Kak Lyz (germane load): dikirim sebagai pesan siswa, bukan ke system prompt
   function discussReason(x, y, correct, reason) {
@@ -298,10 +317,14 @@
     chat.push({ role: "user", content: text });
     const typing = bubble("assistant", "Kak Lyz sedang berpikir…", "typing");
     try {
+      const solvedBefore = !!store.solved[cur.id];
       const r = await post("/api/tutor", { messages: chat.slice(-20), problem_id: cur.id, state: tutorState() });
       typing.remove();
       bubble("assistant", r.reply, r.mode === "mock" ? "mock" : "");
       chat.push({ role: "assistant", content: r.reply });
+      // setelah benar, penjelasan siswa melengkapi fase Output; selain itu ikuti penanda fase dari AI (hanya maju)
+      if (solvedBefore) RMT.set("output", { complete: true });
+      else if (r.phase) RMT.set(r.phase);
     } catch (err) {
       typing.remove();
       chat.pop(); // pesan gagal tidak dimasukkan ke riwayat
@@ -333,18 +356,45 @@
     send("Tolong cek alasanku." + ans + " Alasanku: " + reason);
   }));
 
-  // ------------------------------------------------------------ indikator RMT (tahapan diisi dari materi dosen)
+  // ------------------------------------------------------------ fase RMT Input-Elaborasi-Output (ringkasan dosen Bab 4.3/5.4)
   const RMT = {
     stages: CFG.rmt || [],
-    set(id) {
+    ids() { return this.stages.map((s) => s.id); },
+    byId(id) { return this.stages.find((s) => s.id === id) || null; },
+    phase() {
+      const ids = this.ids();
+      if (!store.phase[cur.id]) store.phase[cur.id] = { cur: ids[0] || null, done: [], focus: null };
+      return store.phase[cur.id];
+    },
+    // opts.back: boleh mundur (diagnosis); opts.focus: fase yang perlu diperkuat; opts.complete: semua fase tuntas
+    set(id, opts) {
+      opts = opts || {};
+      const ids = this.ids(), ph = this.phase();
+      const i = ids.indexOf(id), ci = ids.indexOf(ph.cur);
+      if (i < 0 || (i < ci && !opts.back)) return;
+      ph.cur = id;
+      ph.done = opts.complete ? ids.slice() : ids.slice(0, i);
+      if ("focus" in opts) ph.focus = opts.focus;
+      if (opts.complete) ph.focus = null;
+      save(); this.render(); renderProgress();
+    },
+    render() {
       if (!this.stages.length) return;
-      let passed = true;
+      const ph = this.phase();
       document.querySelectorAll("#rmtBar [data-stage]").forEach((li) => {
-        const isCur = li.dataset.stage === id;
-        li.classList.toggle("current", isCur);
-        li.classList.toggle("done", passed && !isCur && id !== null);
-        if (isCur) passed = false;
+        const id = li.dataset.stage, done = ph.done.includes(id);
+        li.classList.toggle("done", done);
+        li.classList.toggle("current", !done && id === ph.cur);
+        li.classList.toggle("focus", !done && id === ph.focus);
       });
+      const now = $("rmtNow");
+      const s = this.byId(ph.cur);
+      if (ph.done.length === this.stages.length) {
+        now.innerHTML = ic("check") + " Ketiga tahap berpikir sudah kamu lalui untuk soal ini.";
+      } else if (s) {
+        now.innerHTML = "<b>Tahap " + esc(s.name) + ":</b> " + esc(s.student) +
+          (ph.focus === s.id ? " <span class=\"rmt-focus\">Perlu dicek lagi di tahap ini.</span>" : "");
+      }
     },
   };
   window.TutorRMT = RMT;
@@ -354,6 +404,10 @@
     const stats = levels.map((lv) => "<div><span>Level " + lv + "</span><b>" + solvedIn(lv) + "/" + byLevel(lv).length + "</b></div>");
     const hintsUsed = Object.values(store.hints).reduce((a, b) => a + b, 0);
     const refl = Object.keys(store.reflections).length;
+    if (RMT.stages.length) {
+      const full = Object.values(store.phase).filter((p) => p.done && p.done.length === RMT.stages.length).length;
+      stats.push("<div><span>Tahap I-E-O tuntas</span><b>" + full + "/" + problems.length + "</b></div>");
+    }
     stats.push("<div><span>Petunjuk dipakai</span><b>" + hintsUsed + "</b></div>");
     stats.push("<div><span>Refleksi</span><b>" + refl + "</b></div>");
     $("progressStats").innerHTML = stats.join("");

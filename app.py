@@ -19,6 +19,7 @@ from werkzeug.security import check_password_hash, generate_password_hash  # noq
 
 import ai_tutor  # noqa: E402
 import db  # noqa: E402
+import tutor_logic  # noqa: E402
 from content.gamify import BADGES, GAMES, LEVELS, MATERI_SECTIONS, game_xp, level_info  # noqa: E402
 from content.questions import QUIZZES, grade, public_items  # noqa: E402
 from content import tutor as tutor_content  # noqa: E402
@@ -329,13 +330,14 @@ def tutor():
         abort(404)  # AI Tutor butuh backend (API Key hanya di server)
     config = {
         "problems": tutor_content.public_problems(),
-        "rmt": tutor_content.RMT_STAGES,
+        "rmt": tutor_content.public_rmt(),
+        "trialError": tutor_content.TRIAL_ERROR,
         "load": tutor_content.COGNITIVE_LOAD,
         "maxHints": tutor_content.MAX_HINTS,
         "status": ai_tutor.status(),
     }
     return render_template("tutor.html", config=config, load=tutor_content.COGNITIVE_LOAD,
-                           rmt=tutor_content.RMT_STAGES)
+                           rmt=tutor_content.public_rmt())
 
 
 @app.route("/instal")
@@ -496,47 +498,33 @@ def api_tutor():
     if not _tutor_rate_ok(user["id"]):
         return jsonify({"error": "Pelan-pelan ya, coba kirim lagi dalam satu menit."}), 429
     data = _json()
-    context = None
+    messages = data.get("messages")
+    context, state, help_lvl = None, None, None
     pid = data.get("problem_id")
     if pid is not None:
         problem = _problem(pid)
         if not problem:
             return jsonify({"error": "Soal tidak ditemukan."}), 400
-        context = ai_tutor.context_prompt(problem, _tutor_state(data.get("state")))
+        state = tutor_logic.build_state(data.get("state"))
+        last_text = messages[-1].get("content", "") if isinstance(messages, list) and messages \
+            and isinstance(messages[-1], dict) and isinstance(messages[-1].get("content"), str) else ""
+        context = tutor_logic.context_prompt(problem, state, last_text)
+        help_lvl = None if state["solved"] else tutor_logic.help_level(state, last_text)
     try:
-        result = ai_tutor.ask(data.get("messages"), context=context)
+        result = ai_tutor.ask(messages, context=context, system_prompt=tutor_logic.SYSTEM_PROMPT)
     except ai_tutor.TutorError as e:
         return jsonify({"error": e.message}), e.status
-    return jsonify({"reply": result["reply"], "mode": result["mode"]})
+    reply, phase = tutor_logic.parse_reply(result["reply"])
+    if not reply:
+        return jsonify({"error": "AI tutor tidak memberi jawaban. Coba ulangi pertanyaanmu ya."}), 502
+    return jsonify({"reply": reply, "mode": result["mode"], "phase": phase, "help": help_lvl})
 
 
-def _int_in(v, lo, hi):
-    if isinstance(v, bool) or isinstance(v, float) and not v.is_integer():
-        return None
-    try:
-        v = int(v)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return v if lo <= v <= hi else None
+_int_in = tutor_logic.int_in
 
 
 def _problem(pid):
     return tutor_content.PROBLEM_BY_ID.get(pid) if isinstance(pid, str) else None
-
-
-def _tutor_state(raw):
-    """Kondisi belajar dari browser, divalidasi ketat sebelum dimasukkan ke prompt AI."""
-    raw = raw if isinstance(raw, dict) else {}
-    state = {"attempts": _int_in(raw.get("attempts"), 0, 99) or 0,
-             "hints": _int_in(raw.get("hints"), 0, tutor_content.MAX_HINTS) or 0,
-             "solved": raw.get("solved") is True}
-    last = raw.get("last")
-    if isinstance(last, list) and len(last) == 2:
-        x, y = _int_in(last[0], -10, 10), _int_in(last[1], -10, 10)
-        if x is not None and y is not None:
-            state["last"] = (x, y)
-            state["kind"] = raw.get("kind") if raw.get("kind") in ai_tutor._KIND_TEXT else None
-    return state
 
 
 @app.post("/api/tutor/check")
@@ -561,7 +549,8 @@ def api_tutor_hint():
     text = tutor_content.hint(pid, step) if _problem(pid) and step is not None else None
     if text is None:
         return jsonify({"error": "Petunjuk tidak tersedia."}), 400
-    return jsonify({"step": step, "hint": text, "last": step == tutor_content.MAX_HINTS - 1})
+    return jsonify({"step": step, "hint": text, "last": step == tutor_content.MAX_HINTS - 1,
+                    "phase": tutor_content.RMT_STAGE_IDS[step]})
 
 
 @app.get("/healthz")

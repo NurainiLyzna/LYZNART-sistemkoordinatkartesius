@@ -17,14 +17,27 @@
   <div class="tutor-banner" role="status">{{ icon('signal') }} Mode uji coba (mock): balasan Kak Lyz bukan dari DeepSeek asli.</div>
 {% endif %}
 
-{# Indikator tahapan RMT: tahapan diisi dari content/tutor.py (RMT_STAGES) sesuai materi dosen #}
-<section class="rmt-bar{{ ' is-empty' if not rmt }}" id="rmtBar" aria-label="Tahapan berpikir">
+{# Indikator tahapan RMT (fase Input-Elaborasi-Output, ringkasan dosen Bab 4.3/5.2/5.4) dari content/tutor.py #}
+<section class="rmt-bar{{ ' is-empty' if not rmt }}" id="rmtBar" aria-label="Tahapan berpikir RMT">
   {% if rmt %}
-    <ol class="rmt-steps">
-      {% for s in rmt %}
-        <li data-stage="{{ s.id }}" title="{{ s.goal }}"><span class="dot">{{ loop.index }}</span><span class="lbl">{{ s.name }}</span></li>
-      {% endfor %}
-    </ol>
+    <div class="rmt-row">
+      <span class="rmt-title">{{ icon('ladder') }} Tahap berpikir</span>
+      <ol class="rmt-steps">
+        {% for s in rmt %}
+          <li data-stage="{{ s.id }}" title="{{ s.full }}: {{ s.goal }}"><span class="dot">{{ loop.index }}</span><span class="lbl">{{ s.name }}</span></li>
+        {% endfor %}
+      </ol>
+    </div>
+    <p class="rmt-now" id="rmtNow" aria-live="polite"></p>
+    <details class="rmt-info">
+      <summary>Apa arti tahap-tahap ini?</summary>
+      <ul>
+        {% for s in rmt %}
+          <li><b>{{ s.name }}: {{ s.full }}.</b> {{ s.goal }} <small>({{ s.indicators|join('; ') }})</small></li>
+        {% endfor %}
+      </ul>
+      <small class="muted">Rigorous Mathematical Thinking: fase fungsi kognitif Input, Elaborasi, dan Output.</small>
+    </details>
   {% else %}
     <span class="rmt-empty">{{ icon('ladder') }} Indikator tahapan RMT: belum diatur (menunggu materi dosen)</span>
   {% endif %}

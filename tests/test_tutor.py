@@ -181,9 +181,12 @@ class TutorTest(unittest.TestCase):
         html = r.get_data(as_text=True)
         for marker in ("tutorCanvas", "chatForm", "answerForm", "btnHint", "rmtBar", "tutorConfig", "js/tutor.js"):
             self.assertIn(marker, html)
-        self.assertIn("belum diatur", html)  # RMT belum diisi → tidak mengarang tahapan
         cfg = json.loads(html.split('<script id="tutorConfig" type="application/json">')[1].split("</script>")[0])
-        self.assertEqual(cfg["rmt"], [])
+        # fase RMT sesuai pilihan dari ringkasan dosen (Bab 4.3): Input - Elaborasi - Output
+        self.assertEqual([s["id"] for s in cfg["rmt"]], ["input", "elaborasi", "output"])
+        for s in cfg["rmt"]:
+            self.assertNotIn("ai", s)  # instruksi AI tidak dikirim ke browser
+            self.assertIn('data-stage="%s"' % s["id"], html)
         from content.tutor import PROBLEMS
         self.assertEqual(len(cfg["problems"]), len(PROBLEMS))
         for p in cfg["problems"]:
@@ -270,24 +273,106 @@ class TutorTest(unittest.TestCase):
 
     # ---------------------------------------------------------------- perbaikan audit A & C
     def test_context_after_correct_is_consistent(self):  # A
-        import ai_tutor
+        import tutor_logic as T
         from content.tutor import PROBLEM_BY_ID
-        st = app_module._tutor_state({"attempts": 2, "solved": True, "last": [6, 1], "kind": "correct"})
-        text = ai_tutor.context_prompt(PROBLEM_BY_ID["t4"], st)
+        st = T.build_state({"attempts": 2, "solved": True, "last": [6, 1], "kind": "correct"})
+        text = T.context_prompt(PROBLEM_BY_ID["t4"], st)
         self.assertIn("(6, 1) - benar", text)
         self.assertNotIn("belum dicek", text)
 
     def test_t9_follow_up(self):  # C
-        import ai_tutor
+        import tutor_logic as T
         from content.tutor import PROBLEM_BY_ID
         p = PROBLEM_BY_ID["t9"]
         self.assertNotIn("kuadran berapa", p["text"])
         self.assertIn("Apakah titik itu berada di suatu kuadran", p["text"])
-        self.assertNotIn("Pertanyaan lanjutan", ai_tutor.context_prompt(p, {"solved": False}))
-        self.assertIn("sumbu-x", ai_tutor.context_prompt(p, {"solved": True}))
+        self.assertNotIn("Pertanyaan lanjutan", T.context_prompt(p, T.build_state({"solved": False})))
+        self.assertIn("sumbu-x", T.context_prompt(p, T.build_state({"solved": True})))
         html = self.c.get("/tutor").get_data(as_text=True)
         self.assertNotIn("follow_up", html)  # memuat jawaban → tidak boleh sampai ke browser
         self.assertNotIn("y = 0 terletak", html)
+
+    # ---------------------------------------------------------------- RMT (ringkasan dosen) & bantuan adaptif
+    def test_rmt_stage_definitions(self):
+        from content import tutor as C
+        self.assertEqual(C.RMT_STAGE_IDS, ["input", "elaborasi", "output"])
+        for s in C.RMT_STAGES:
+            self.assertEqual(s["source"], "Bab 4.3")
+            self.assertEqual(len(s["indicators"]), 3)
+        self.assertEqual([n for n, _ in C.MLE_CRITERIA],
+                         ["Intensionalitas dan resiprositas", "Transendensi", "Pemberian makna"])
+        for p in C.PROBLEMS:  # satu petunjuk per fase
+            self.assertEqual(len(p["hints"]), len(C.RMT_STAGES), p["id"])
+
+    def test_system_prompt_has_rmt_role(self):
+        import tutor_logic as T
+        for s in ("Pengalaman Belajar Ter-mediasi", "Transendensi", "Input", "Elaborasi", "Output", "[[FASE:input]]",
+                  "JANGAN langsung memberikan jawaban akhir", "Jangan menyimpulkan kemampuan siswa dari satu jawaban"):
+            self.assertIn(s, T.SYSTEM_PROMPT)
+
+    def test_check_returns_rmt_phase(self):
+        expect = {(1, 6): "output", (-6, 1): "input", (6, -1): "input", (-6, -1): "input",
+                  (6, 5): "elaborasi", (2, 1): "elaborasi", (0, 0): None, (6, 1): None}
+        for (x, y), phase in expect.items():
+            with self.subTest(x=x, y=y):
+                self.assertEqual(self.post("/api/tutor/check", {"problem_id": "t4", "x": x, "y": y}).json["phase"], phase)
+
+    def test_hint_phase_per_step(self):
+        phases = [self.post("/api/tutor/hint", {"problem_id": "t1", "step": i}).json["phase"] for i in range(3)]
+        self.assertEqual(phases, ["input", "elaborasi", "output"])
+
+    def test_context_phase_diagnosis_and_help(self):
+        import tutor_logic as T
+        from content.tutor import PROBLEM_BY_ID
+        p = PROBLEM_BY_ID["t4"]
+        base = T.context_prompt(p, T.build_state({"phase": "hack"}))
+        self.assertIn("FASE RMT YANG SEDANG AKTIF: Input", base)              # fase tak dikenal → Input
+        self.assertIn(HELP0 := T.HELP_LEVELS[0], base)
+        st = T.build_state({"attempts": 1, "last": [-6, 1], "kind": "sign_x", "phase": "elaborasi"})
+        text = T.context_prompt(p, st)
+        self.assertIn("FASE RMT YANG SEDANG AKTIF: Elaborasi", text)
+        self.assertIn("Kemungkinan kendala ada pada fase Input", text)
+        self.assertIn("jangan memastikan dari satu jawaban", text)
+        self.assertIn(T.HELP_LEVELS[1], T.context_prompt(p, T.build_state({"attempts": 2})))
+        self.assertIn(T.HELP_LEVELS[2], T.context_prompt(p, T.build_state({}), "Aku belum paham sama sekali"))
+        te = T.context_prompt(p, T.build_state({"attempts": 3, "trial_error": True}))
+        self.assertIn("coba-coba", te)
+        self.assertIn(T.HELP_LEVELS[2], te)
+        self.assertNotIn(HELP0, T.context_prompt(p, T.build_state({"solved": True})))
+        mastered = T.context_prompt(p, T.build_state({"solved": True, "attempts": 1, "hints": 0}))
+        self.assertIn("tampak menguasai", mastered)
+        self.assertNotIn("tampak menguasai", T.context_prompt(p, T.build_state({"solved": True, "attempts": 3})))
+        self.assertIn("literasi matematika", text)  # t4 kontekstual
+
+    def test_confused_detection(self):
+        import tutor_logic as T
+        for t in ("aku belum paham", "Saya bingung", "gak ngerti kak", "TIDAK MENGERTI"):
+            self.assertTrue(T.is_confused(t), t)
+        for t in ("aku paham", "sudah mengerti", "titiknya (2, 3)"):
+            self.assertFalse(T.is_confused(t), t)
+
+    def test_parse_phase_marker(self):
+        import tutor_logic as T
+        self.assertEqual(T.parse_reply("Bagus!\n[[FASE:elaborasi]]"), ("Bagus!", "elaborasi"))
+        self.assertEqual(T.parse_reply("Oke [[ fase : OUTPUT ]]"), ("Oke", "output"))
+        self.assertEqual(T.parse_reply("Hai [[FASE:jawaban]]"), ("Hai", None))
+        self.assertEqual(T.parse_reply("Tanpa penanda"), ("Tanpa penanda", None))
+
+    @mock.patch.dict(os.environ, ENV)
+    def test_api_returns_phase_and_help(self):
+        reply = "Coba cek arah geraknya. Ke kanan itu mengubah x atau y?\n[[FASE:elaborasi]]"
+        with mock.patch("urllib.request.urlopen", return_value=ok_response(reply)) as up:
+            r = self.post("/api/tutor", {"messages": [{"role": "user", "content": "aku bingung"}],
+                                         "problem_id": "t4", "state": {"attempts": 1, "phase": "input"}})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json["phase"], "elaborasi")
+        self.assertNotIn("[[", r.json["reply"])
+        self.assertEqual(r.json["help"], 2)  # "bingung" → bantuan penuh
+        system = json.loads(up.call_args[0][0].data)["messages"][0]["content"]
+        self.assertIn("FASE RMT YANG SEDANG AKTIF: Input", system)
+        # balasan yang hanya berisi penanda → dianggap kosong
+        with mock.patch("urllib.request.urlopen", return_value=ok_response("[[FASE:input]]")):
+            self.assertEqual(self.post("/api/tutor", {"messages": Q, "problem_id": "t4"}).status_code, 502)
 
     def test_key_not_in_frontend_assets(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
