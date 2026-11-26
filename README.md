@@ -17,7 +17,7 @@
 | 👤 Profil & progres | Ubah profil, avatar, riwayat aktivitas |
 | 📊 Grafik hasil belajar | Pre vs post-test, riwayat latihan, skor game |
 | ⭐ XP, level & badge | 7 level, 11 badge, XP anti-farming |
-| 🤖 AI Tutor (Kak Lyz) | Soal bertingkat (Level 1–3), bidang koordinat interaktif, petunjuk bertahap, umpan balik jawaban, refleksi, dan chat dengan DeepSeek lewat backend Flask (hanya versi server) |
+| 🤖 AI Tutor (Kak Lyz) | Tutor berbasis DeepSeek dengan model **Rigorous Mathematical Thinking** (fase Input–Elaborasi–Output), bantuan adaptif, soal bertingkat, bidang koordinat interaktif, petunjuk per fase, refleksi, dan progres tersimpan di database (hanya versi server) |
 | 📲 PWA | Manifest, service worker, ikon, tombol **Install LYZNART**, halaman offline |
 
 ## 🗂️ Struktur Proyek
@@ -26,11 +26,12 @@
 LYZNART/
 ├── app.py                 # Aplikasi Flask (rute, API, PWA)
 ├── ai_tutor.py            # Klien DeepSeek untuk AI Tutor (API Key hanya di server)
+├── tutor_logic.py         # Logika belajar AI Tutor: fase RMT, bantuan adaptif, prompt
 ├── db.py                  # Database: SQLite (lokal) / PostgreSQL (online)
 ├── content/
 │   ├── questions.py       # Bank soal latihan, pre-test, post-test
 │   ├── gamify.py          # XP, level, badge, daftar game
-│   └── tutor.py           # Soal AI Tutor, struktur Cognitive Load, slot tahapan RMT
+│   └── tutor.py           # Tahapan RMT, Cognitive Load, dan soal AI Tutor
 ├── templates/             # Halaman HTML (Jinja2)
 ├── static/
 │   ├── css/style.css
@@ -129,6 +130,48 @@ python tools/git_sync.py "Perbarui materi"
 | `AI_TUTOR_MOCK` | `1` = mode mock untuk uji coba tanpa memanggil DeepSeek |
 
 > AI Tutor hanya berjalan pada versi server Flask (lokal / Render). Versi GitHub Pages tidak punya backend, sehingga tidak bisa menyimpan API Key secara aman.
+
+## 🤖 AI Tutor (Tugas Tahap 2)
+
+Halaman **`/tutor`** (menu *AI Tutor*, wajib masuk, hanya versi server Flask).
+
+### Mengaktifkan DeepSeek
+1. Salin `.env.example` menjadi `.env`, lalu isi `DEEPSEEK_API_KEY=` (dari https://platform.deepseek.com/api_keys).
+2. Jalankan `python app.py`, lalu buka `/tutor`. Label di kepala chat menunjukkan mode: **DeepSeek**, **mode uji coba** (`AI_TUTOR_MOCK=1`), atau **tidak aktif** (key kosong).
+3. Di Render: isi `DEEPSEEK_API_KEY` di dashboard (*Environment*); `render.yaml` sudah menyiapkan variabelnya tanpa nilai.
+
+Endpoint: `POST https://api.deepseek.com/chat/completions` (format resmi DeepSeek), model bawaan `deepseek-flash`. Key hanya dibaca di server, tidak pernah dikirim ke browser, ditulis ke log, atau muncul di pesan error.
+
+### Rigorous Mathematical Thinking (RMT)
+Acuan: ringkasan materi dosen atas buku Kinard & Kozulin, *Rigorous Mathematical Thinking*. Urutan fase dipilih bersama dari Bab 4.3/5.2/5.4.
+
+| Unsur RMT (sumber) | Penerapan di LYZNART |
+|---|---|
+| Fase fungsi kognitif **Input – Elaborasi – Output** (Bab 4.3; pilar RMT Bab 5.2) | Indikator tahap di atas soal; AI diberi arahan & indikator fase yang sedang aktif |
+| Diagnosis fase yang mengalami kendala (Bab 5.4) | Jawaban salah dipetakan ke fase yang *kemungkinan* bermasalah: tanda/arah → Input, besar perubahan → Elaborasi, urutan (x, y) tertukar → Output; AI diminta mengonfirmasi, bukan memastikan |
+| Menghindari *trial-and-error* (fungsi Output, Bab 4.3) | 3 jawaban salah dalam 90 detik → siswa diajak berhenti menebak; AI diberi tahu |
+| Asesmen dinamis, petunjuk bertahap saat tes / format *cake* (Bab 3.3) | Petunjuk ke-1/2/3 = petunjuk fase Input/Elaborasi/Output, dibuka satu per satu |
+| Kriteria MLE: intensionalitas & resiprositas, transendensi, makna (Bab 4.2) | Peran Kak Lyz di system prompt; tantangan "melampaui soal" saat siswa tampak menguasai |
+| Pertanyaan terpimpin & dialog reflektif; metakognisi (Bab 5.4) | AI tidak memberi jawaban akhir, selalu bertanya balik; kolom alasan & refleksi |
+| Bidang koordinat sebagai alat psikologis; jembatan konteks nyata ↔ abstraksi (Bab 1.5, 5.3) | Bidang koordinat interaktif; soal kontekstual (literasi matematika) |
+| Konsep sehari-hari → konsep ilmiah (Bab 3.3, 5.3) | AI mulai dari pengalaman siswa lalu ke istilah absis, ordinat, sumbu, kuadran |
+
+Fase berpindah maju saat siswa membuka petunjuk fase berikutnya atau saat AI menandai fase (`[[FASE:…]]`, dihapus sebelum ditampilkan); mundur ke fase hasil diagnosis bila jawaban salah; Output tuntas setelah jawaban benar **dan** siswa menjelaskan alasannya.
+
+### Cognitive Load (terpisah dari RMT)
+- **Intrinsic:** Level 1 (dasar) → 2 (pergeseran/titik acuan) → 3 (kontekstual); level terbuka bertahap; tingkat bantuan adaptif (ringan/sedang/penuh) dari jumlah percobaan, petunjuk, indikasi bingung/coba-coba.
+- **Extraneous:** satu soal & satu petunjuk dalam satu waktu, balasan AI ≤ ±120 kata, chat dimulai ulang tiap soal, penjelasan tahap disembunyikan di panel lipat.
+- **Germane:** kolom alasan (dikirim ke AI), refleksi tertulis, rekomendasi soal kontekstual, pembahasan lanjutan.
+
+### Bantuan adaptif
+Setelah soal selesai: benar dengan ≤ 1 percobaan dan ≤ 1 petunjuk → disarankan soal lebih sulit/kontekstual; selain itu → penguatan di level yang sama atau soal non-kontekstual dulu. Ini indikasi dari data interaksi, bukan diagnosis kemampuan yang pasti.
+
+### Data
+Tabel `tutor_progress` (dibuat otomatis): percobaan, diagnosis terakhir, status benar, dan petunjuk dicatat oleh server; browser hanya boleh menyimpan refleksi dan fase. Ringkasan tampil di dashboard.
+
+### Belum tersedia
+- Uji dengan DeepSeek asli (menunggu `DEEPSEEK_API_KEY`); semua uji chat saat ini memakai mock.
+- Soal garis sejajar/tegak lurus dan jarak dua titik (perlu jenis jawaban selain satu titik).
 
 ## 📐 Cakupan Materi
 
