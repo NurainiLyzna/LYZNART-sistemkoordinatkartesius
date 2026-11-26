@@ -2,6 +2,26 @@
 
 **LYZNART** adalah website pembelajaran interaktif untuk materi **Sistem Koordinat Kartesius**, ditujukan bagi siswa **kelas VIII SMP/MTs**. Dibangun dengan **Python Flask, HTML, CSS, dan JavaScript**, serta bisa dipasang sebagai aplikasi (PWA). Website ini tetap bisa dipakai langsung lewat browser tanpa instalasi.
 
+| | |
+|---|---|
+| 🌐 **Website** | **https://nurainilyzna.github.io/LYZNART-sistemkoordinatkartesius/** |
+| 💻 **Repository** | https://github.com/NurainiLyzna/LYZNART-sistemkoordinatkartesius |
+
+> **Catatan:** website di atas adalah versi statis (GitHub Pages) yang berisi materi, contoh soal, visualisasi, latihan, pre/post-test, game, XP, dan badge. **AI Tutor (Tugas Tahap 2) membutuhkan server Flask** karena API Key DeepSeek hanya boleh disimpan di server, sehingga AI Tutor dijalankan secara lokal (`python app.py` → http://127.0.0.1:5000/tutor) atau di server seperti Render. Lihat [AI Tutor (Tugas Tahap 2)](#-ai-tutor-tugas-tahap-2).
+
+## 📌 Ringkasan Tugas Tahap 2
+
+| Ketentuan tugas | Penerapan di LYZNART | Status |
+|---|---|---|
+| Integrasi DeepSeek API sebagai AI tutor, API Key aman di backend | `ai_tutor.py` + endpoint `/api/tutor`; key hanya di `.env` (tidak ikut Git), tidak pernah ke browser/log | ✅ Terpasang & teruji (key valid); uji balasan AI asli menunggu saldo akun DeepSeek |
+| AI tutor membimbing bertahap, tidak langsung memberi jawaban | System prompt + konteks soal (kunci jawaban rahasia), pertanyaan bertahap, umpan balik, minta alasan | ✅ Teruji dengan mock |
+| Rigorous Mathematical Thinking (RMT) sesuai materi dosen | Fase **Input – Elaborasi – Output**, kriteria MLE, diagnosis per fase, petunjuk bertahap per fase | ✅ Teruji |
+| Cognitive Load (Intrinsic, Extraneous, Germane) | Level bertahap, satu langkah per layar, alasan & refleksi | ✅ Teruji |
+| AI tutor adaptif | Tingkat bantuan ringan/sedang/penuh, rekomendasi soal lanjutan | ✅ Teruji |
+| Mathematical Literacy | Soal kontekstual (denah sekolah, robot, perjalanan siswa A(2, 3)) | ✅ Teruji |
+| Tampilan & responsif | Halaman AI Tutor, chat, bidang koordinat, indikator tahap, progres; laptop & smartphone | ✅ Teruji |
+| Pengujian & GitHub | 48 tes otomatis, uji browser; commit terstruktur tanpa `.env` | ✅ |
+
 ## ✨ Fitur
 
 | Fitur | Keterangan |
@@ -35,12 +55,15 @@ LYZNART/
 ├── templates/             # Halaman HTML (Jinja2)
 ├── static/
 │   ├── css/style.css
-│   ├── js/                # main, plane, visualisasi, quiz, games, charts, hero
+│   ├── js/                # main, plane, visualisasi, quiz, games, charts, hero, tutor
 │   ├── icons/             # Ikon PWA
 │   ├── manifest.webmanifest
 │   └── sw.js              # Service worker
-├── tests/test_app.py      # Pengujian otomatis
+├── tests/
+│   ├── test_app.py        # Pengujian fitur utama
+│   └── test_tutor.py      # Pengujian AI Tutor (DeepSeek di-mock), RMT, adaptif, keamanan key
 ├── tools/
+│   ├── build_static.py    # Build & publish versi GitHub Pages
 │   ├── make_icons.py      # Pembuat ikon PWA
 │   └── git_sync.py        # Commit & push tanpa git.exe (dulwich)
 ├── render.yaml            # Blueprint deployment Render
@@ -73,12 +96,14 @@ Secara lokal data tersimpan di `instance/lyznart.db` (SQLite) dan **tidak hilang
 ```powershell
 python -m unittest discover -s tests -v
 ```
+48 tes: fitur utama, AI Tutor (DeepSeek di-mock), fase RMT, bantuan adaptif, progres database, dan keamanan API Key.
 
 ## 🌐 Website Online (GitHub Pages)
 
 LYZNART online di **https://nurainilyzna.github.io/LYZNART-sistemkoordinatkartesius/**, gratis dengan HTTPS dari GitHub Pages (branch `gh-pages`).
 
 Versi GitHub Pages adalah hasil build statis dari aplikasi Flask yang sama (`tools/build_static.py`). Karena tidak ada server Python di GitHub Pages:
+- menu **AI Tutor tidak ditampilkan** (API Key DeepSeek tidak boleh berada di browser); AI Tutor tersedia di versi server Flask;
 - saat website dibuka, pengunjung langsung melihat halaman **Masuk / Daftar**; isi website baru terbuka setelah masuk;
 - akun siswa (username + kata sandi ter-hash SHA-256) dan progresnya **disimpan di browser perangkat itu** (localStorage). Satu perangkat bisa dipakai beberapa siswa dengan akun masing-masing. Data tetap ada saat halaman ditutup/dibuka ulang, tetapi tidak berpindah ke perangkat/browser lain;
 - penilaian, XP, level, badge, dan grafik dihitung langsung di browser (`static/js/local.js`).
@@ -100,7 +125,7 @@ Render menjalankan Flask dengan Gunicorn dan HTTPS otomatis. File `render.yaml` 
 1. Klik tombol **Deploy to Render** di atas, lalu login dengan akun GitHub.
 2. Izinkan Render mengakses repository `LYZNART-sistemkoordinatkartesius`.
 3. Klik **Apply**. Tunggu ±5 menit sampai status **Live**.
-4. Website aktif di `https://lyznart.onrender.com` (atau nama lain yang diberikan Render).
+4. Render memberi alamat seperti `https://<nama-layanan>.onrender.com`. *(Saat ini LYZNART belum di-deploy ke Render, jadi belum ada alamat server online.)*
 5. Cek kesehatan: `https://<nama>.onrender.com/healthz` harus menampilkan `"db": "PostgreSQL"`.
 
 > **Catatan paket gratis Render:** web service "tidur" setelah ±15 menit tanpa pengunjung (akses pertama ±30–60 detik), dan database gratis berlaku **30 hari**. Agar data permanen, upgrade database ke paket berbayar di Render, atau ganti `DATABASE_URL` dengan PostgreSQL gratis permanen seperti Neon (https://neon.tech).
@@ -169,8 +194,9 @@ Setelah soal selesai: benar dengan ≤ 1 percobaan dan ≤ 1 petunjuk → disara
 ### Data
 Tabel `tutor_progress` (dibuat otomatis): percobaan, diagnosis terakhir, status benar, dan petunjuk dicatat oleh server; browser hanya boleh menyimpan refleksi dan fase. Ringkasan tampil di dashboard.
 
-### Belum tersedia
-- Uji dengan DeepSeek asli (menunggu `DEEPSEEK_API_KEY`); semua uji chat saat ini memakai mock.
+### Status pengujian & yang belum tersedia
+- **DeepSeek:** API Key sudah valid dan diterima server DeepSeek (model `deepseek-flash` tersedia), tetapi saldo akun masih kosong sehingga chat ditolak dengan *402 insufficient balance*; aplikasi menampilkan pesan "Kuota AI tutor sedang habis". **Uji balasan AI asli** (bimbingan bertahap, tidak membocorkan jawaban, penanda fase) **menunggu saldo/kuota akun DeepSeek**; sampai saat itu perilaku chat diuji dengan mock.
+- **Online:** AI Tutor belum tersedia di website online karena versi server (Render) belum di-deploy.
 - Soal garis sejajar/tegak lurus dan jarak dua titik (perlu jenis jawaban selain satu titik).
 
 ## 📐 Cakupan Materi
