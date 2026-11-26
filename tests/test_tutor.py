@@ -374,6 +374,53 @@ class TutorTest(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", return_value=ok_response("[[FASE:input]]")):
             self.assertEqual(self.post("/api/tutor", {"messages": Q, "problem_id": "t4"}).status_code, 502)
 
+    # ---------------------------------------------------------------- progres AI Tutor di database
+    def test_progress_recorded_by_server(self):
+        self.post("/api/tutor/hint", {"problem_id": "t4", "step": 0})
+        self.post("/api/tutor/hint", {"problem_id": "t4", "step": 1})
+        self.post("/api/tutor/hint", {"problem_id": "t4", "step": 0})  # membuka ulang tidak mengurangi
+        self.post("/api/tutor/check", {"problem_id": "t4", "x": 1, "y": 6})
+        p = self.c.get("/api/tutor/progress").json["t4"]
+        self.assertEqual((p["attempts"], p["hints"], p.get("solved")), (1, 2, None))
+        self.assertEqual(p["last"], {"x": 1, "y": 6, "kind": "swapped"})
+        self.post("/api/tutor/check", {"problem_id": "t4", "x": 6, "y": 1})
+        self.post("/api/tutor/check", {"problem_id": "t4", "x": 0, "y": 0})  # salah setelah benar: tetap tercatat benar
+        p = self.c.get("/api/tutor/progress").json["t4"]
+        self.assertEqual((p["attempts"], p["solved"]), (3, [6, 1]))
+
+    def test_progress_client_fields_validated(self):
+        ok = self.post("/api/tutor/progress", {"problem_id": "t1", "reflection": "  Pisahkan gerak x dan y.  ",
+                                               "phase": {"cur": "output", "done": ["input", "elaborasi", "hack"],
+                                                         "focus": "zzz"}})
+        self.assertEqual(ok.status_code, 200)
+        p = self.c.get("/api/tutor/progress").json["t1"]
+        self.assertEqual(p["reflection"], "Pisahkan gerak x dan y.")
+        self.assertEqual(p["phase"], {"cur": "output", "done": ["input", "elaborasi"], "focus": None})
+        for bad in [{"problem_id": "t1", "reflection": "x" * 501}, {"problem_id": "t1", "phase": {"cur": "hack"}},
+                    {"problem_id": "nope", "reflection": "a"}, {"problem_id": "t1"}, {"problem_id": "t1", "reflection": 5}]:
+            with self.subTest(bad=str(bad)[:50]):
+                self.assertEqual(self.post("/api/tutor/progress", bad).status_code, 400)
+        # siswa tidak bisa menandai soal benar atau mengubah percobaan lewat endpoint ini
+        self.post("/api/tutor/progress", {"problem_id": "t2", "reflection": "a", "solved": [5, -2], "attempts": 0})
+        p2 = self.c.get("/api/tutor/progress").json["t2"]
+        self.assertNotIn("solved", p2)
+        self.assertNotIn("attempts", p2)
+
+    def test_progress_per_user_and_on_pages(self):
+        self.post("/api/tutor/check", {"problem_id": "t1", "x": -4, "y": 3})
+        self.post("/api/tutor/progress", {"problem_id": "t1", "reflection": "Mudah!"})
+        html = self.c.get("/tutor").get_data(as_text=True)
+        cfg = json.loads(html.split('<script id="tutorConfig" type="application/json">')[1].split("</script>")[0])
+        self.assertEqual(cfg["progress"]["t1"]["solved"], [-4, 3])
+        dash = self.c.get("/dashboard").get_data(as_text=True)
+        self.assertRegex(dash, r"<span>AI Tutor</span><b>1/9</b>")
+        self.assertRegex(dash, r"<span>Refleksi</span><b>1</b>")
+        other = app.test_client()
+        other.post("/daftar", data={"name": "Siswa Lain", "username": f"lain{TutorTest._n}", "password": "rahasia1",
+                                    "avatar": "robot", "kelas": "", "sekolah": ""})
+        self.assertEqual(other.get("/api/tutor/progress").json, {})
+        self.assertEqual(app.test_client().get("/api/tutor/progress").status_code, 401)
+
     def test_key_not_in_frontend_assets(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         for folder in ("templates", "static"):

@@ -248,8 +248,11 @@ def dashboard():
         ("Main game", url_for("games"), len(played) > 0),
         ("Post-test", url_for("quiz", kind="posttest"), bool(status["posttest"])),
     ]
+    tp = _tp_all(uid).values()
+    tutor_sum = {"solved": sum(1 for p in tp if p.get("solved")), "total": len(tutor_content.PROBLEMS),
+                 "reflections": sum(1 for p in tp if p.get("reflection"))}
     return render_template("dashboard.html", steps=steps, status=status, done=done, played=played,
-                           badge_count=len(badges), leaders=leaders, total_badges=len(BADGES))
+                           badge_count=len(badges), leaders=leaders, total_badges=len(BADGES), tutor_sum=tutor_sum)
 
 
 @app.route("/materi")
@@ -335,6 +338,7 @@ def tutor():
         "load": tutor_content.COGNITIVE_LOAD,
         "maxHints": tutor_content.MAX_HINTS,
         "status": ai_tutor.status(),
+        "progress": _tp_all(current_user()["id"]),
     }
     return render_template("tutor.html", config=config, load=tutor_content.COGNITIVE_LOAD,
                            rmt=tutor_content.public_rmt())
@@ -527,6 +531,75 @@ def _problem(pid):
     return tutor_content.PROBLEM_BY_ID.get(pid) if isinstance(pid, str) else None
 
 
+# ---------------------------------------------------------------- progres AI Tutor (database)
+def _tp_all(uid):
+    """{problem_id: data} untuk satu siswa."""
+    out = {}
+    for r in db.query("SELECT problem_id, data FROM tutor_progress WHERE user_id = ?", (uid,)):
+        try:
+            out[r["problem_id"]] = json.loads(r["data"])
+        except ValueError:
+            continue
+    return out
+
+
+def _tp_update(uid, pid, **changes):
+    """Membaca, mengubah, lalu menyimpan progres satu soal. Nilai callable = fungsi dari nilai lama."""
+    row = db.query("SELECT data FROM tutor_progress WHERE user_id = ? AND problem_id = ?", (uid, pid), one=True)
+    try:
+        data = json.loads(row["data"]) if row else {}
+    except ValueError:
+        data = {}
+    for k, v in changes.items():
+        data[k] = v(data.get(k)) if callable(v) else v
+    db.execute("INSERT INTO tutor_progress (user_id, problem_id, data, updated_at) VALUES (?, ?, ?, ?)"
+               " ON CONFLICT (user_id, problem_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+               (uid, pid, json.dumps(data, ensure_ascii=False), now_iso()))
+    return data
+
+
+def _clean_phase(raw):
+    ids = tutor_content.RMT_STAGE_IDS
+    if not isinstance(raw, dict) or raw.get("cur") not in ids:
+        return None
+    done = raw.get("done") if isinstance(raw.get("done"), list) else []
+    return {"cur": raw["cur"], "done": [d for d in ids if d in done],
+            "focus": raw.get("focus") if raw.get("focus") in ids else None}
+
+
+@app.get("/api/tutor/progress")
+def api_tutor_progress_get():
+    if STATIC_SITE:
+        abort(404)
+    return jsonify(_tp_all(current_user()["id"]))
+
+
+@app.post("/api/tutor/progress")
+def api_tutor_progress_save():
+    """Browser hanya boleh menyimpan refleksi dan fase RMT; percobaan/benar/petunjuk dicatat oleh server."""
+    if STATIC_SITE:
+        abort(404)
+    data = _json()
+    pid = data.get("problem_id")
+    if not _problem(pid):
+        return jsonify({"error": "Soal tidak ditemukan."}), 400
+    changes = {}
+    if "reflection" in data:
+        text = data["reflection"]
+        if not isinstance(text, str) or len(text.strip()) > 500:
+            return jsonify({"error": "Refleksi maksimal 500 karakter."}), 400
+        changes["reflection"] = text.strip()
+    if "phase" in data:
+        phase = _clean_phase(data["phase"])
+        if phase is None:
+            return jsonify({"error": "Fase tidak valid."}), 400
+        changes["phase"] = phase
+    if not changes:
+        return jsonify({"error": "Tidak ada data untuk disimpan."}), 400
+    _tp_update(current_user()["id"], pid, **changes)
+    return jsonify({"saved": True})
+
+
 @app.post("/api/tutor/check")
 def api_tutor_check():
     if STATIC_SITE:
@@ -536,7 +609,12 @@ def api_tutor_check():
     x, y = _int_in(data.get("x"), -10, 10), _int_in(data.get("y"), -10, 10)
     if not _problem(pid) or x is None or y is None:
         return jsonify({"error": "Jawaban harus berupa koordinat bilangan bulat −10 sampai 10."}), 400
-    return jsonify(tutor_content.check_answer(pid, x, y))
+    result = tutor_content.check_answer(pid, x, y)
+    changes = {"attempts": lambda n: (n or 0) + 1, "last": {"x": x, "y": y, "kind": result["kind"]}}
+    if result["correct"]:
+        changes["solved"] = lambda old: old or [x, y]
+    _tp_update(current_user()["id"], pid, **changes)
+    return jsonify(result)
 
 
 @app.post("/api/tutor/hint")
@@ -549,6 +627,7 @@ def api_tutor_hint():
     text = tutor_content.hint(pid, step) if _problem(pid) and step is not None else None
     if text is None:
         return jsonify({"error": "Petunjuk tidak tersedia."}), 400
+    _tp_update(current_user()["id"], pid, hints=lambda n: max(n or 0, step + 1))
     return jsonify({"step": step, "hint": text, "last": step == tutor_content.MAX_HINTS - 1,
                     "phase": tutor_content.RMT_STAGE_IDS[step]})
 

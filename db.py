@@ -51,6 +51,14 @@ SCHEMA = [
         PRIMARY KEY (user_id, item)
     )""",
     "CREATE INDEX IF NOT EXISTS idx_results_user ON results (user_id, kind)",
+    # progres AI Tutor per soal (data = JSON: percobaan, petunjuk, diagnosis, fase RMT, refleksi)
+    """CREATE TABLE IF NOT EXISTS tutor_progress (
+        user_id INTEGER NOT NULL,
+        problem_id TEXT NOT NULL,
+        data TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, problem_id)
+    )""",
 ]
 
 

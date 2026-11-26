@@ -23,6 +23,20 @@
   })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* penuh/diblokir */ } };
 
+  // progres dari database (sumber utama); localStorage hanya cadangan di perangkat
+  Object.entries(CFG.progress || {}).forEach(([pid, p]) => {
+    if (typeof p.attempts === "number") store.attempts[pid] = p.attempts;
+    if (typeof p.hints === "number") store.hints[pid] = p.hints;
+    if (Array.isArray(p.solved)) store.solved[pid] = p.solved;
+    if (p.last) store.last[pid] = p.last;
+    if (p.reflection) store.reflections[pid] = p.reflection;
+    if (p.phase) store.phase[pid] = p.phase;
+  });
+  save();
+  function syncServer(pid, data) {
+    post("/api/tutor/progress", Object.assign({ problem_id: pid }, data)).catch(() => { /* tersimpan lokal */ });
+  }
+
   // ------------------------------------------------------------ request ke backend Flask
   async function post(url, data) {
     let res;
@@ -285,6 +299,7 @@
     const t = $("reflectText").value.trim();
     if (!t) { $("reflectText").focus(); return; }
     store.reflections[cur.id] = t; save(); renderProgress();
+    syncServer(cur.id, { reflection: t });
     window.LYZ.toast(ic("heart") + " Refleksi tersimpan", "", true);
   });
 
@@ -415,6 +430,7 @@
       if ("focus" in opts) ph.focus = opts.focus;
       if (opts.complete) ph.focus = null;
       save(); this.render(); renderProgress();
+      syncServer(cur.id, { phase: ph });
     },
     render() {
       if (!this.stages.length) return;
