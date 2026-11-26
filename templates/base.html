@@ -40,6 +40,7 @@
     <nav id="mainnav" class="mainnav">
       <a href="{{ url_for('materi') }}" class="{{ 'active' if request.endpoint == 'materi' }}">{{ icon('book') }} Materi</a>
       <a href="{{ url_for('visualisasi') }}" class="{{ 'active' if request.endpoint == 'visualisasi' }}">{{ icon('compass') }} Visualisasi</a>
+      {% if not static_site %}<a href="{{ url_for('tutor') }}" class="{{ 'active' if request.endpoint == 'tutor' }}">{{ icon('chat') }} AI Tutor</a>{% endif %}
       <a href="{{ url_for('quiz', kind='latihan') }}" class="{{ 'active' if request.endpoint == 'quiz' }}">{{ icon('pencil') }} Latihan</a>
       <a href="{{ url_for('games') }}" class="{{ 'active' if request.endpoint in ('games','game') }}">{{ icon('gamepad') }} Game</a>
       {% if user %}

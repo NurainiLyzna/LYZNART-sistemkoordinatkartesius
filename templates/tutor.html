@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% from "_macros.html" import mascot, icon %}
+{% block title %}AI Tutor{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div>
+    <span class="pill">{{ icon('chat') }} AI Tutor</span>
+    <h1>Belajar Bersama Kak Lyz</h1>
+    <p class="lead">Pilih soal, coba kerjakan di bidang koordinat, lalu diskusikan cara berpikirmu dengan Kak Lyz.</p>
+  </div>
+  {{ mascot(100, "bob") }}
+</section>
+
+{% if config.status.mode == "off" %}
+  <div class="tutor-banner warn" role="status">{{ icon('warn') }} AI tutor belum aktif di server ini. Soal, petunjuk, dan pemeriksaan jawaban tetap bisa dipakai.</div>
+{% elif config.status.mode == "mock" %}
+  <div class="tutor-banner" role="status">{{ icon('signal') }} Mode uji coba (mock): balasan Kak Lyz bukan dari DeepSeek asli.</div>
+{% endif %}
+
+{# Indikator tahapan RMT: tahapan diisi dari content/tutor.py (RMT_STAGES) sesuai materi dosen #}
+<section class="rmt-bar{{ ' is-empty' if not rmt }}" id="rmtBar" aria-label="Tahapan berpikir">
+  {% if rmt %}
+    <ol class="rmt-steps">
+      {% for s in rmt %}
+        <li data-stage="{{ s.id }}" title="{{ s.goal }}"><span class="dot">{{ loop.index }}</span><span class="lbl">{{ s.name }}</span></li>
+      {% endfor %}
+    </ol>
+  {% else %}
+    <span class="rmt-empty">{{ icon('ladder') }} Indikator tahapan RMT: belum diatur (menunggu materi dosen)</span>
+  {% endif %}
+</section>
+
+<div class="tutor-layout">
+  <section class="card tutor-work" aria-labelledby="probTitle">
+    {# Intrinsic load: level dari mudah ke sulit, level berikutnya terbuka bertahap #}
+    <div class="level-tabs" role="tablist" aria-label="Tingkat kesulitan">
+      {% for n, lv in load.intrinsic.levels.items() %}
+        <button class="chip level-tab" role="tab" data-level="{{ n }}" aria-selected="false">
+          <span class="lv-dots" aria-hidden="true">{% for i in range(3) %}<i class="{{ 'on' if i < n }}"></i>{% endfor %}</span>
+          Level {{ n }} · {{ lv.name }}<span class="lock" hidden>{{ icon('lock') }}</span>
+        </button>
+      {% endfor %}
+    </div>
+
+    <div class="prob-head">
+      <span class="tag" id="probTopic"></span>
+      <span class="tag tag-ctx" id="probCtx" hidden>{{ icon('map') }} Literasi</span>
+      <span class="prob-nav">
+        <button class="chip chip-ghost btn-icon" id="probPrev" aria-label="Soal sebelumnya">‹</button>
+        <b id="probTitle">Soal</b>
+        <button class="chip chip-ghost btn-icon" id="probNext" aria-label="Soal berikutnya">›</button>
+      </span>
+    </div>
+    <p class="prob-text" id="probText"></p>
+
+    <canvas id="tutorCanvas" class="viz-canvas tutor-canvas" width="520" height="520"
+            aria-label="Bidang koordinat. Ketuk untuk menaruh titik jawabanmu."></canvas>
+    <p class="hint tutor-readout" id="tutorReadout">Ketuk bidang untuk menaruh titik jawabanmu.</p>
+
+    <form id="answerForm" class="answer-form" autocomplete="off">
+      <div class="answer-row">
+        <label>x<input type="number" id="ansX" min="-10" max="10" step="1" required></label>
+        <label>y<input type="number" id="ansY" min="-10" max="10" step="1" required></label>
+        <button class="btn btn-primary btn-sm" type="submit" id="btnCheck">{{ icon('check') }} Periksa</button>
+        <button class="btn btn-ghost btn-sm" type="button" id="btnHint">{{ icon('bulb') }} Petunjuk <span id="hintCount">0/{{ config.maxHints }}</span></button>
+      </div>
+      {% if load.germane.ask_reason %}
+        <label class="reason">Alasanmu <small>(bagaimana kamu menemukan jawabannya?)</small>
+          <textarea id="ansReason" rows="2" maxlength="500" placeholder="Contoh: Aku mulai dari titik A, lalu…"></textarea>
+        </label>
+      {% endif %}
+    </form>
+
+    <div id="feedback" class="feedback" aria-live="polite" hidden></div>
+    <ol id="hintList" class="hint-list" aria-live="polite"></ol>
+
+    {# Germane load: refleksi setelah menjawab benar #}
+    <div id="reflection" class="reflection" hidden>
+      <h3>{{ icon('sparkle') }} Refleksi</h3>
+      <p class="muted" id="reflectPrompt"></p>
+      <textarea id="reflectText" rows="2" maxlength="500" placeholder="Tulis pendapatmu…"></textarea>
+      <div class="reflect-actions">
+        <button class="btn btn-cyan btn-sm" type="button" id="btnReflect">{{ icon('save') }} Simpan refleksi</button>
+        <button class="btn btn-primary btn-sm" type="button" id="btnNextProb">Soal berikutnya →</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card tutor-chat" aria-label="Percakapan dengan Kak Lyz">
+    <header class="chat-head">
+      <span class="chat-av">{{ mascot(40) }}</span>
+      <div><b>Kak Lyz</b><small id="chatMode">{{ 'DeepSeek' if config.status.mode == 'deepseek' else ('mode uji coba' if config.status.mode == 'mock' else 'tidak aktif') }}</small></div>
+      <button class="chip chip-ghost btn-icon" id="chatReset" title="Mulai ulang percakapan" aria-label="Mulai ulang percakapan">↺</button>
+    </header>
+    <div class="chat-log" id="chatLog" aria-live="polite"></div>
+    <div class="quick-replies" id="quickReplies">
+      <button class="chip" type="button" data-say="Aku belum paham soal ini. Bisa bantu dari awal?">Aku belum paham</button>
+      <button class="chip" type="button" data-say="Apa langkah pertama yang sebaiknya aku lakukan?">Langkah pertama?</button>
+      <button class="chip" type="button" data-say="reason">Cek alasanku</button>
+    </div>
+    <form id="chatForm" class="chat-form">
+      <textarea id="chatInput" rows="1" maxlength="1500" placeholder="Tulis pesanmu…" aria-label="Pesan untuk Kak Lyz"></textarea>
+      <button class="btn btn-primary btn-sm" type="submit" id="chatSend" aria-label="Kirim">{{ icon('rocket') }}</button>
+    </form>
+  </section>
+</div>
+
+<section class="card tutor-progress">
+  <h2>{{ icon('chartup') }} Perkembanganmu</h2>
+  <div class="mini-stats" id="progressStats"></div>
+  <p class="muted small-note">Progres AI Tutor disimpan di perangkat ini.</p>
+</section>
+
+<script id="tutorConfig" type="application/json">{{ config|tojson }}</script>
+{% endblock %}
+{% block scripts %}
+<script>window.LYZ_USER = {{ user.username|tojson if user else 'null' }};</script>
+<script src="{{ url_for('static', filename='js/plane.js') }}?v={{ app_version }}"></script>
+<script src="{{ url_for('static', filename='js/tutor.js') }}?v={{ app_version }}"></script>
+{% endblock %}

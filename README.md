@@ -17,6 +17,7 @@
 | 👤 Profil & progres | Ubah profil, avatar, riwayat aktivitas |
 | 📊 Grafik hasil belajar | Pre vs post-test, riwayat latihan, skor game |
 | ⭐ XP, level & badge | 7 level, 11 badge, XP anti-farming |
+| 🤖 AI Tutor (Kak Lyz) | Soal bertingkat (Level 1–3), bidang koordinat interaktif, petunjuk bertahap, umpan balik jawaban, refleksi, dan chat dengan DeepSeek lewat backend Flask (hanya versi server) |
 | 📲 PWA | Manifest, service worker, ikon, tombol **Install LYZNART**, halaman offline |
 
 ## 🗂️ Struktur Proyek
@@ -24,10 +25,12 @@
 ```
 LYZNART/
 ├── app.py                 # Aplikasi Flask (rute, API, PWA)
+├── ai_tutor.py            # Klien DeepSeek untuk AI Tutor (API Key hanya di server)
 ├── db.py                  # Database: SQLite (lokal) / PostgreSQL (online)
 ├── content/
 │   ├── questions.py       # Bank soal latihan, pre-test, post-test
-│   └── gamify.py          # XP, level, badge, daftar game
+│   ├── gamify.py          # XP, level, badge, daftar game
+│   └── tutor.py           # Soal AI Tutor, struktur Cognitive Load, slot tahapan RMT
 ├── templates/             # Halaman HTML (Jinja2)
 ├── static/
 │   ├── css/style.css

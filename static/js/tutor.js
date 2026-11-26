@@ -1,0 +1,344 @@
+/* LYZNART - halaman AI Tutor (soal bertingkat + bidang koordinat + chat DeepSeek lewat backend) */
+(function () {
+  "use strict";
+  const cfgEl = document.getElementById("tutorConfig");
+  if (!cfgEl) return;
+  const CFG = JSON.parse(cfgEl.textContent);
+  const LOAD = CFG.load;
+  const MAX_HINTS = CFG.maxHints;
+  const $ = (id) => document.getElementById(id);
+  const ic = (n) => window.LYZ.icon(n);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+  const fmt = window.PlaneUtil.fmt;
+
+  // ------------------------------------------------------------ penyimpanan progres (per akun, di perangkat)
+  const KEY = "lyznart:tutor:" + (window.LYZ_USER || "tamu");
+  const store = (() => {
+    let s;
+    try { s = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { s = null; }
+    return Object.assign({ solved: {}, attempts: {}, hints: {}, reflections: {}, current: null }, s || {});
+  })();
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* penuh/diblokir */ } };
+
+  // ------------------------------------------------------------ request ke backend Flask
+  async function post(url, data) {
+    let res;
+    try {
+      res = await fetch((window.LYZ.base || "") + url, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "LYZNART" },
+        body: JSON.stringify(data),
+      });
+    } catch (e) {
+      throw new Error("Tidak dapat terhubung ke server. Periksa koneksi internetmu.");
+    }
+    let body = null;
+    try { body = await res.json(); } catch (e) { /* bukan JSON */ }
+    if (!res.ok) throw new Error((body && body.error) || "Terjadi kesalahan (" + res.status + "). Coba lagi ya.");
+    return body;
+  }
+
+  // ------------------------------------------------------------ soal & level (intrinsic load)
+  const problems = CFG.problems;
+  const levels = Object.keys(LOAD.intrinsic.levels).map(Number).sort((a, b) => a - b);
+  const byLevel = (lv) => problems.filter((p) => p.level === lv);
+  const solvedIn = (lv) => byLevel(lv).filter((p) => store.solved[p.id]).length;
+  const unlocked = (lv) => lv === levels[0] || solvedIn(lv - 1) >= Math.min(LOAD.intrinsic.unlock_after, byLevel(lv - 1).length);
+
+  let cur = problems.find((p) => p.id === store.current) || problems[0];
+  if (!unlocked(cur.level)) cur = problems[0];
+  let pick = null;          // titik jawaban siswa {x, y}
+  let lastCheck = null;     // {x, y, kind}
+  let chat = [];            // riwayat percakapan untuk soal ini (extraneous: dimulai ulang tiap soal)
+  let busy = false;
+
+  // ------------------------------------------------------------ bidang koordinat
+  const canvas = $("tutorCanvas");
+  const plane = new window.Plane(canvas, { range: 8 });
+  plane.onResize = draw;
+
+  function draw() {
+    plane.draw();
+    const solved = !!store.solved[cur.id];
+    // jejak gerakan setelah benar (membantu refleksi): titik awal → mendatar → tegak
+    if (solved && pick && cur.plot.length === 1) {
+      const [sx, sy] = cur.plot[0];
+      plane.line(sx, sy, pick.x, sy, { color: "#22d3ee", width: 3, dash: [6, 5] });
+      plane.line(pick.x, sy, pick.x, pick.y, { color: "#22d3ee", width: 3, dash: [6, 5] });
+    }
+    cur.plot.forEach(([x, y, label]) => plane.point(x, y, { label: label + "(" + fmt(x) + ", " + fmt(y) + ")" }));
+    if (pick) {
+      if (!solved) {
+        plane.line(pick.x, 0, pick.x, pick.y, { color: "#a78bfa", dash: [4, 4], width: 1.5 });
+        plane.line(0, pick.y, pick.x, pick.y, { color: "#a78bfa", dash: [4, 4], width: 1.5 });
+      }
+      plane.point(pick.x, pick.y, { color: solved ? "#059669" : "#0891b2", r: 8,
+        label: "(" + fmt(pick.x) + ", " + fmt(pick.y) + ")" });
+    }
+  }
+
+  function setPick(x, y, fromInput) {
+    const R = plane.range;
+    x = Math.max(-R, Math.min(R, Math.round(x)));
+    y = Math.max(-R, Math.min(R, Math.round(y)));
+    pick = { x, y };
+    if (!fromInput) { $("ansX").value = x; $("ansY").value = y; }
+    $("tutorReadout").textContent = "Titikmu: (" + fmt(x) + ", " + fmt(y) + ")";
+    draw();
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (store.solved[cur.id]) return;
+    const w = plane.eventToWorld(e);
+    setPick(w.x, w.y);
+  });
+  ["ansX", "ansY"].forEach((id) => $(id).addEventListener("input", () => {
+    const x = parseInt($("ansX").value, 10), y = parseInt($("ansY").value, 10);
+    if (!isNaN(x) && !isNaN(y)) setPick(x, y, true);
+  }));
+
+  // ------------------------------------------------------------ tampilan soal
+  function renderLevels() {
+    document.querySelectorAll(".level-tab").forEach((b) => {
+      const lv = Number(b.dataset.level);
+      const open = unlocked(lv);
+      b.classList.toggle("active", lv === cur.level);
+      b.setAttribute("aria-selected", String(lv === cur.level));
+      b.classList.toggle("locked", !open);
+      b.querySelector(".lock").hidden = open;
+      b.title = open ? LOAD.intrinsic.levels[lv].desc
+        : "Selesaikan " + LOAD.intrinsic.unlock_after + " soal Level " + (lv - 1) + " dulu ya";
+    });
+  }
+
+  function showProblem(p) {
+    cur = p;
+    store.current = p.id; save();
+    const list = byLevel(p.level);
+    const idx = list.indexOf(p);
+    $("probTitle").textContent = "Soal " + (idx + 1) + " dari " + list.length;
+    $("probTopic").textContent = p.topic;
+    $("probCtx").hidden = !p.context;
+    $("probText").textContent = p.text;
+    $("probPrev").disabled = idx === 0;
+    $("probNext").disabled = idx === list.length - 1;
+    $("ansX").value = ""; $("ansY").value = "";
+    const reason = $("ansReason"); if (reason) reason.value = "";
+    pick = null; lastCheck = null;
+    $("tutorReadout").textContent = "Ketuk bidang untuk menaruh titik jawabanmu.";
+    $("feedback").hidden = true;
+    $("hintList").innerHTML = "";
+    const used = store.hints[p.id] || 0;
+    $("hintCount").textContent = used + "/" + MAX_HINTS;
+    $("btnHint").disabled = used >= MAX_HINTS;
+    $("reflection").hidden = true;
+    const solved = !!store.solved[p.id];
+    $("btnCheck").disabled = solved;
+    if (solved) {
+      const [x, y] = store.solved[p.id];
+      setPick(x, y);
+      showFeedback(true, "Soal ini sudah kamu selesaikan. " + (store.reflections[p.id] ? "" : "Yuk tulis refleksinya!"));
+      showReflection();
+    }
+    // petunjuk yang sudah dibuka ditampilkan lagi (diambil ulang dari server)
+    for (let i = 0; i < used; i++) fetchHint(i, true).catch(() => {});
+    renderLevels();
+    resetChat();
+    draw();
+    RMT.set(null);
+  }
+
+  function showFeedback(ok, text) {
+    const fb = $("feedback");
+    fb.hidden = false;
+    fb.className = "feedback " + (ok ? "good" : "try");
+    fb.innerHTML = ic(ok ? "check" : "bulb") + " <span>" + esc(text) + "</span>";
+  }
+
+  function showReflection() {
+    const prompts = LOAD.germane.reflection_prompts;
+    const n = problems.indexOf(cur) % prompts.length;
+    $("reflectPrompt").textContent = prompts[n];
+    $("reflectText").value = store.reflections[cur.id] || "";
+    const list = byLevel(cur.level);
+    const nextP = list[list.indexOf(cur) + 1] || byLevel(cur.level + 1)[0];
+    $("btnNextProb").hidden = !nextP || !unlocked(nextP.level);
+    $("reflection").hidden = false;
+  }
+
+  document.querySelectorAll(".level-tab").forEach((b) => b.addEventListener("click", () => {
+    const lv = Number(b.dataset.level);
+    if (!unlocked(lv)) { window.LYZ.toast(ic("lock") + " " + esc(b.title), "", true); return; }
+    if (lv !== cur.level) showProblem(byLevel(lv).find((p) => !store.solved[p.id]) || byLevel(lv)[0]);
+  }));
+  $("probPrev").addEventListener("click", () => { const l = byLevel(cur.level); showProblem(l[Math.max(0, l.indexOf(cur) - 1)]); });
+  $("probNext").addEventListener("click", () => { const l = byLevel(cur.level); showProblem(l[Math.min(l.length - 1, l.indexOf(cur) + 1)]); });
+  $("btnNextProb").addEventListener("click", () => {
+    const l = byLevel(cur.level);
+    showProblem(l[l.indexOf(cur) + 1] || byLevel(cur.level + 1)[0]);
+    $("probText").scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+
+  // ------------------------------------------------------------ periksa jawaban
+  $("answerForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const x = parseInt($("ansX").value, 10), y = parseInt($("ansY").value, 10);
+    if (isNaN(x) || isNaN(y)) { showFeedback(false, "Isi nilai x dan y dulu, atau ketuk bidang koordinat."); return; }
+    $("btnCheck").disabled = true;
+    try {
+      const r = await post("/api/tutor/check", { problem_id: cur.id, x, y });
+      store.attempts[cur.id] = (store.attempts[cur.id] || 0) + 1;
+      lastCheck = { x, y, kind: r.kind };
+      if (r.correct) {
+        store.solved[cur.id] = [x, y];
+        const reason = $("ansReason") && $("ansReason").value.trim();
+        showFeedback(true, reason ? "Tepat sekali! Alasanmu juga sudah kamu tuliskan. Mantap!" : r.feedback);
+        showReflection();
+        renderLevels();
+        if (solvedIn(cur.level) === Math.min(LOAD.intrinsic.unlock_after, byLevel(cur.level).length) && levels.includes(cur.level + 1)) {
+          window.LYZ.toast(ic("sparkle") + " Level " + (cur.level + 1) + " terbuka!", "", true);
+        }
+      } else {
+        showFeedback(false, r.feedback);
+      }
+      save(); renderProgress(); draw();
+    } catch (err) {
+      showFeedback(false, err.message);
+    } finally {
+      $("btnCheck").disabled = !!store.solved[cur.id];
+    }
+  });
+
+  // ------------------------------------------------------------ petunjuk bertahap (satu per satu)
+  async function fetchHint(step, silent) {
+    try {
+      const r = await post("/api/tutor/hint", { problem_id: cur.id, step });
+      const li = document.createElement("li");
+      li.dataset.step = step;
+      li.innerHTML = "<b>Petunjuk " + (step + 1) + "</b> " + esc(r.hint);
+      // urutkan (permintaan bisa selesai tidak berurutan)
+      const after = [...$("hintList").children].find((c) => Number(c.dataset.step) > step);
+      $("hintList").insertBefore(li, after || null);
+      if (!silent) li.classList.add("new");
+    } catch (err) {
+      if (!silent) showFeedback(false, err.message);
+      throw err;
+    }
+  }
+  $("btnHint").addEventListener("click", async () => {
+    const used = store.hints[cur.id] || 0;
+    if (used >= MAX_HINTS) return;
+    $("btnHint").disabled = true;
+    try {
+      await fetchHint(used);
+      store.hints[cur.id] = used + 1; save();
+      $("hintCount").textContent = (used + 1) + "/" + MAX_HINTS;
+      renderProgress();
+    } catch (e) { /* pesan sudah ditampilkan */ }
+    $("btnHint").disabled = (store.hints[cur.id] || 0) >= MAX_HINTS;
+  });
+
+  // ------------------------------------------------------------ refleksi (germane load)
+  $("btnReflect").addEventListener("click", () => {
+    const t = $("reflectText").value.trim();
+    if (!t) { $("reflectText").focus(); return; }
+    store.reflections[cur.id] = t; save(); renderProgress();
+    window.LYZ.toast(ic("heart") + " Refleksi tersimpan", "", true);
+  });
+
+  // ------------------------------------------------------------ chat dengan Kak Lyz
+  const log = $("chatLog");
+  function bubble(role, text, cls) {
+    const el = document.createElement("div");
+    el.className = "msg " + role + (cls ? " " + cls : "");
+    // format ringan: **tebal** dan baris baru (teks selalu di-escape dulu)
+    el.innerHTML = esc(text).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+    log.appendChild(el);
+    log.scrollTop = log.scrollHeight;
+    return el;
+  }
+  function resetChat() {
+    chat = [];
+    log.innerHTML = "";
+    bubble("assistant", "Hai! Aku Kak Lyz. Kita bahas soal ini bareng-bareng, ya. " +
+      "Ceritakan dulu: apa yang kamu ketahui dari soal ini, dan apa yang ditanyakan?");
+  }
+  function tutorState() {
+    const st = { attempts: store.attempts[cur.id] || 0, hints: store.hints[cur.id] || 0, solved: !!store.solved[cur.id] };
+    if (lastCheck) { st.last = [lastCheck.x, lastCheck.y]; st.kind = lastCheck.kind; }
+    return st;
+  }
+  async function send(text) {
+    text = text.trim();
+    if (!text || busy) return;
+    if (CFG.status.mode === "off") { bubble("system", "AI tutor belum aktif di server ini."); return; }
+    busy = true;
+    $("chatSend").disabled = true;
+    bubble("user", text);
+    chat.push({ role: "user", content: text });
+    const typing = bubble("assistant", "Kak Lyz sedang berpikir…", "typing");
+    try {
+      const r = await post("/api/tutor", { messages: chat.slice(-20), problem_id: cur.id, state: tutorState() });
+      typing.remove();
+      bubble("assistant", r.reply, r.mode === "mock" ? "mock" : "");
+      chat.push({ role: "assistant", content: r.reply });
+    } catch (err) {
+      typing.remove();
+      chat.pop(); // pesan gagal tidak dimasukkan ke riwayat
+      bubble("system", err.message);
+    } finally {
+      busy = false;
+      $("chatSend").disabled = false;
+    }
+  }
+  $("chatForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const t = $("chatInput").value;
+    $("chatInput").value = "";
+    autoGrow();
+    send(t);
+  });
+  const input = $("chatInput");
+  function autoGrow() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 140) + "px"; }
+  input.addEventListener("input", autoGrow);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chatForm").requestSubmit(); }
+  });
+  $("chatReset").addEventListener("click", resetChat);
+  document.querySelectorAll("#quickReplies [data-say]").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.say !== "reason") { send(b.dataset.say); return; }
+    const reason = $("ansReason") && $("ansReason").value.trim();
+    const ans = pick ? " Jawabanku (" + pick.x + ", " + pick.y + ")." : "";
+    if (!reason) { $("ansReason").focus(); bubble("system", "Tulis dulu alasanmu di kolom \"Alasanmu\", lalu tekan tombol ini lagi."); return; }
+    send("Tolong cek alasanku." + ans + " Alasanku: " + reason);
+  }));
+
+  // ------------------------------------------------------------ indikator RMT (tahapan diisi dari materi dosen)
+  const RMT = {
+    stages: CFG.rmt || [],
+    set(id) {
+      if (!this.stages.length) return;
+      let passed = true;
+      document.querySelectorAll("#rmtBar [data-stage]").forEach((li) => {
+        const isCur = li.dataset.stage === id;
+        li.classList.toggle("current", isCur);
+        li.classList.toggle("done", passed && !isCur && id !== null);
+        if (isCur) passed = false;
+      });
+    },
+  };
+  window.TutorRMT = RMT;
+
+  // ------------------------------------------------------------ ringkasan perkembangan
+  function renderProgress() {
+    const stats = levels.map((lv) => "<div><span>Level " + lv + "</span><b>" + solvedIn(lv) + "/" + byLevel(lv).length + "</b></div>");
+    const hintsUsed = Object.values(store.hints).reduce((a, b) => a + b, 0);
+    const refl = Object.keys(store.reflections).length;
+    stats.push("<div><span>Petunjuk dipakai</span><b>" + hintsUsed + "</b></div>");
+    stats.push("<div><span>Refleksi</span><b>" + refl + "</b></div>");
+    $("progressStats").innerHTML = stats.join("");
+  }
+
+  renderProgress();
+  showProblem(cur);
+})();

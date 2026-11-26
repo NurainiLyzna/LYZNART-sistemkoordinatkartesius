@@ -30,6 +30,7 @@
     </ol>
     {% set doneCount = steps|selectattr(2)|list|length %}
     <p class="muted">Selesai {{ doneCount }} dari {{ steps|length }} langkah.</p>
+    {% if not static_site %}<a class="btn btn-cyan btn-sm" href="{{ url_for('tutor') }}">{{ icon('chat') }} Belajar bersama AI Tutor</a>{% endif %}
   </div>
 
   <div class="card stat-cards">
