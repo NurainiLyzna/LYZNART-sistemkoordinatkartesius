@@ -89,6 +89,7 @@
 
     {# Germane load: refleksi setelah menjawab benar #}
     <div id="reflection" class="reflection" hidden>
+      <p class="recommend" id="recommend"></p>
       <h3>{{ icon('sparkle') }} Refleksi</h3>
       <p class="muted" id="reflectPrompt"></p>
       <textarea id="reflectText" rows="2" maxlength="500" placeholder="Tulis pendapatmu…"></textarea>
@@ -102,7 +103,7 @@
   <section class="card tutor-chat" aria-label="Percakapan dengan Kak Lyz">
     <header class="chat-head">
       <span class="chat-av">{{ mascot(40) }}</span>
-      <div><b>Kak Lyz</b><small id="chatMode">{{ 'DeepSeek' if config.status.mode == 'deepseek' else ('mode uji coba' if config.status.mode == 'mock' else 'tidak aktif') }}</small></div>
+      <div><b>Kak Lyz</b><small class="help-badge" id="helpBadge" hidden></small><small id="chatMode">{{ 'DeepSeek' if config.status.mode == 'deepseek' else ('mode uji coba' if config.status.mode == 'mock' else 'tidak aktif') }}</small></div>
       <button class="chip chip-ghost btn-icon" id="chatReset" title="Mulai ulang percakapan" aria-label="Mulai ulang percakapan">↺</button>
     </header>
     <div class="chat-log" id="chatLog" aria-live="polite"></div>

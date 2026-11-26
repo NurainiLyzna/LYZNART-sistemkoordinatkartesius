@@ -164,10 +164,38 @@
     const n = problems.indexOf(cur) % prompts.length;
     $("reflectPrompt").textContent = prompts[n];
     $("reflectText").value = store.reflections[cur.id] || "";
-    const list = byLevel(cur.level);
-    const nextP = list[list.indexOf(cur) + 1] || byLevel(cur.level + 1)[0];
-    $("btnNextProb").hidden = !nextP || !unlocked(nextP.level);
+    const nextP = recommendNext();
+    $("btnNextProb").hidden = !nextP;
     $("reflection").hidden = false;
+  }
+
+  // Rekomendasi adaptif setelah soal selesai (berdasarkan percobaan & petunjuk; indikasi, bukan kepastian)
+  function recommendNext() {
+    const efficient = (store.attempts[cur.id] || 0) <= 1 && (store.hints[cur.id] || 0) <= 1;
+    const open = (p) => p && unlocked(p.level) && !store.solved[p.id];
+    const sameLevel = byLevel(cur.level).filter(open);
+    const harder = problems.filter((p) => p.level > cur.level && open(p));
+    const contextual = problems.filter((p) => p.context && open(p));
+    let next, text;
+    if (efficient && (harder.length || contextual.length)) {
+      next = contextual.find((p) => p.level >= cur.level) || harder[0] || contextual[0];
+      text = "Kamu menyelesaikannya dengan sedikit bantuan. Siap mencoba " +
+        (next.context ? "masalah kontekstual dari kehidupan sehari-hari" : "soal yang lebih menantang") + "?";
+    } else if (sameLevel.length) {
+      next = sameLevel[0];
+      text = efficient ? "Mantap! Lanjutkan ke soal berikutnya di level ini."
+        : "Kamu sudah berusaha keras. Coba satu soal lagi di level ini untuk memperkuat pemahamanmu.";
+    } else {
+      // siswa yang masih berjuang diarahkan ke soal non-kontekstual dulu (beban intrinsik lebih ringan)
+      next = (efficient ? harder[0] : harder.find((p) => !p.context) || harder[0]) || contextual[0] || null;
+      text = !next ? "Semua soal yang terbuka sudah kamu selesaikan. Hebat!"
+        : efficient ? "Semua soal di level ini sudah selesai. Lanjut ke level berikutnya!"
+          : "Semua soal di level ini sudah selesai. Lanjut pelan-pelan ke level berikutnya, dan pakai petunjuk bila perlu.";
+    }
+    $("recommend").innerHTML = ic(efficient ? "rocket" : "dumbbell") + " " + esc(text);
+    $("btnNextProb").dataset.target = next ? next.id : "";
+    $("btnNextProb").textContent = next ? "Ke soal yang disarankan →" : "";
+    return next;
   }
 
   document.querySelectorAll(".level-tab").forEach((b) => b.addEventListener("click", () => {
@@ -178,8 +206,9 @@
   $("probPrev").addEventListener("click", () => { const l = byLevel(cur.level); showProblem(l[Math.max(0, l.indexOf(cur) - 1)]); });
   $("probNext").addEventListener("click", () => { const l = byLevel(cur.level); showProblem(l[Math.min(l.length - 1, l.indexOf(cur) + 1)]); });
   $("btnNextProb").addEventListener("click", () => {
-    const l = byLevel(cur.level);
-    showProblem(l[l.indexOf(cur) + 1] || byLevel(cur.level + 1)[0]);
+    const target = problems.find((p) => p.id === $("btnNextProb").dataset.target);
+    if (!target) return;
+    showProblem(target);
     $("probText").scrollIntoView({ behavior: "smooth", block: "center" });
   });
 
@@ -270,7 +299,15 @@
     log.scrollTop = log.scrollHeight;
     return el;
   }
+  // tingkat bantuan adaptif dari server (0 ringan, 1 sedang, 2 penuh)
+  function showHelp(level) {
+    const b = $("helpBadge");
+    const names = ["Bantuan ringan", "Bantuan sedang", "Bantuan penuh"];
+    b.hidden = !(level in names);
+    if (!b.hidden) { b.textContent = names[level]; b.dataset.level = level; }
+  }
   function resetChat() {
+    showHelp(null);
     chat = [];
     log.innerHTML = "";
     bubble("assistant", "Hai! Aku Kak Lyz. Kita bahas soal ini bareng-bareng, ya. " +
@@ -325,6 +362,7 @@
       // setelah benar, penjelasan siswa melengkapi fase Output; selain itu ikuti penanda fase dari AI (hanya maju)
       if (solvedBefore) RMT.set("output", { complete: true });
       else if (r.phase) RMT.set(r.phase);
+      showHelp(r.help);
     } catch (err) {
       typing.remove();
       chat.pop(); // pesan gagal tidak dimasukkan ke riwayat

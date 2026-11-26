@@ -667,4 +667,8 @@ h1 .ci, h2 .ci { width: 1.2em; height: 1.2em; vertical-align: -0.22em; margin-ri
 .rmt-info summary { cursor: pointer; color: var(--violet); font-weight: 700; }
 .rmt-info ul { margin: 6px 0; padding-left: 18px; }
 .rmt-info small { color: var(--muted); }
-.tutor-progress .mini-stats { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.tutor-progress .mini-stats { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }/* bantuan adaptif */
+.recommend { margin: 0 0 10px; padding: 8px 12px; background: #ecfeff; border-radius: 10px; font-weight: 700; color: var(--cyan-d); }
+.recommend:empty { display: none; }
+.help-badge { align-self: flex-start; background: var(--lavender); color: var(--violet-d) !important; border-radius: 999px; padding: 1px 8px; margin: 2px 0; }
+.help-badge[data-level="2"] { background: var(--warn-bg); color: #92400e !important; }
