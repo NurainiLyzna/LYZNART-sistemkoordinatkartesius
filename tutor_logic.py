@@ -152,12 +152,15 @@ def context_prompt(problem, state, last_user_text=""):
     return "\n".join(lines)
 
 
-_MARKER = re.compile(r"\[\[\s*FASE\s*:\s*([a-zA-Z]+)\s*\]\]", re.IGNORECASE)
+# penanda boleh dibungkus format markdown (**…**, _…_, `…`) yang sering ditambahkan model
+_MARKER = re.compile(r"[*_`]*\[\[\s*FASE\s*:\s*([a-zA-Z]+)\s*\]\][*_`]*", re.IGNORECASE)
 
 
 def parse_reply(text):
     """Memisahkan penanda fase dari balasan AI. Mengembalikan (teks_bersih, fase_atau_None)."""
     found = [m.lower() for m in _MARKER.findall(text or "")]
     phase = next((p for p in reversed(found) if p in C.RMT_STAGE_IDS), None)
-    clean = _MARKER.sub("", text or "").strip()
+    clean = _MARKER.sub("", text or "")
+    clean = re.sub(r"[ \t]+\n", "\n", clean)          # spasi sisa di akhir baris
+    clean = re.sub(r"\n{3,}", "\n\n", clean).strip()  # baris kosong berlebih
     return clean, phase

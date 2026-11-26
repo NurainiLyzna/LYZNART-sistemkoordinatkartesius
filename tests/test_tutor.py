@@ -121,6 +121,30 @@ class TutorTest(unittest.TestCase):
                 self.assertNotIn(FAKE_KEY, "\n".join(logs.output))
 
     @mock.patch.dict(os.environ, ENV)
+    def test_error_kind_logged_without_key(self):
+        # meniru badan respons 401 asli DeepSeek (pesannya memuat potongan key)
+        body = json.dumps({"error": {"message": "Authentication Fails, Your api key: ****" + FAKE_KEY[-4:] +
+                                     " is invalid", "type": "authentication_error", "param": None,
+                                     "code": "invalid_request_error"}}).encode()
+        err = urllib.error.HTTPError("https://api.deepseek.com/chat/completions", 401, "err", {}, io.BytesIO(body))
+        with self.assertLogs("lyznart.ai_tutor", "WARNING") as logs, \
+                mock.patch("urllib.request.urlopen", side_effect=err):
+            r = self.ask()
+        out = "\n".join(logs.output)
+        self.assertEqual(r.status_code, 503)
+        self.assertIn("401 (authentication_error/invalid_request_error)", out)
+        self.assertNotIn(FAKE_KEY[-4:], out)
+        self.assertNotIn("Authentication Fails", out)
+        self.assertNotIn(FAKE_KEY[-4:], r.get_data(as_text=True))
+        # badan error yang aneh/berbahaya tidak ikut ke log
+        for raw in (b"bukan json", b'{"error": "x"}', b'{"error": {"type": "a b; DROP"}}'):
+            e2 = urllib.error.HTTPError("u", 500, "err", {}, io.BytesIO(raw))
+            with self.subTest(raw=raw), self.assertLogs("lyznart.ai_tutor", "WARNING") as logs2, \
+                    mock.patch("urllib.request.urlopen", side_effect=e2):
+                self.ask()
+                self.assertIn("(tanpa detail)", "\n".join(logs2.output))
+
+    @mock.patch.dict(os.environ, ENV)
     def test_network_errors(self):
         for exc, expect in [(urllib.error.URLError("no route"), 503), (socket.timeout(), 504),
                             (ConnectionResetError(), 503)]:
@@ -357,6 +381,12 @@ class TutorTest(unittest.TestCase):
         self.assertEqual(T.parse_reply("Oke [[ fase : OUTPUT ]]"), ("Oke", "output"))
         self.assertEqual(T.parse_reply("Hai [[FASE:jawaban]]"), ("Hai", None))
         self.assertEqual(T.parse_reply("Tanpa penanda"), ("Tanpa penanda", None))
+        # format markdown di sekitar penanda tidak boleh tersisa di layar siswa
+        for raw in ("Bagus!\n**[[FASE:input]]**", "Bagus!\n`[[FASE:input]]`", "Bagus!\n_[[FASE:input]]_",
+                    "Bagus!   \n\n\n[[FASE:input]]\n"):
+            with self.subTest(raw=raw):
+                self.assertEqual(T.parse_reply(raw), ("Bagus!", "input"))
+        self.assertEqual(T.parse_reply("Satu **tebal** dua\n[[FASE:output]]"), ("Satu **tebal** dua", "output"))
 
     @mock.patch.dict(os.environ, ENV)
     def test_api_returns_phase_and_help(self):

@@ -87,6 +87,22 @@ _ERRORS = {
 _BUSY = ("AI tutor sedang sibuk atau gangguan. Coba lagi beberapa saat lagi ya.", 503)
 
 
+def _error_kind(err):
+    """Jenis error dari badan respons DeepSeek, mis. "authentication_error/invalid_request_error".
+    Hanya field type/code yang diambil: field message bisa memuat potongan API Key."""
+    try:
+        body = json.loads(err.read(2048).decode("utf-8", errors="replace"))
+        info = body.get("error") if isinstance(body, dict) else None
+        if isinstance(info, dict):
+            kinds = [str(info.get(k)) for k in ("type", "code") if isinstance(info.get(k), str)]
+            safe = [k for k in kinds if k.replace("_", "").isalnum() and len(k) <= 40]
+            if safe:
+                return "/".join(safe)
+    except (ValueError, OSError, AttributeError):
+        pass
+    return "tanpa detail"
+
+
 def ask(history, context=None, system_prompt=DEFAULT_SYSTEM_PROMPT):
     """Mengirim percakapan ke DeepSeek dan mengembalikan teks balasan tutor.
 
@@ -120,7 +136,7 @@ def ask(history, context=None, system_prompt=DEFAULT_SYSTEM_PROMPT):
         with urllib.request.urlopen(req, timeout=c["timeout"]) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        log.warning("DeepSeek HTTP %s", e.code)  # hanya kode status, tanpa header/kunci
+        log.warning("DeepSeek HTTP %s (%s)", e.code, _error_kind(e))  # tanpa header, pesan, atau kunci
         e.close()
         msg, code = _ERRORS.get(e.code, _BUSY)
         raise TutorError(msg, code) from None
