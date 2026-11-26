@@ -29,6 +29,10 @@ IS_PRODUCTION = os.environ.get("FLASK_ENV") == "production" or bool(os.environ.g
 # STATIC_SITE=1 dipakai tools/build_static.py untuk membuat versi GitHub Pages
 # (tanpa server: profil & progres disimpan di browser lewat static/js/local.js)
 STATIC_SITE = os.environ.get("STATIC_SITE") == "1"
+# Alamat versi server (mis. Render). Di versi statis, menu AI Tutor mengarah ke sini (AI Tutor butuh server).
+SERVER_URL = os.environ.get("LYZNART_SERVER_URL", "").strip().rstrip("/")
+if SERVER_URL and not re.fullmatch(r"https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~/-]*)?", SERVER_URL):
+    raise RuntimeError("LYZNART_SERVER_URL harus berupa alamat https:// yang valid.")
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
@@ -134,6 +138,7 @@ def inject_globals():
         "app_version": APP_VERSION,
         "GAMES": GAMES,
         "static_site": STATIC_SITE,
+        "server_url": SERVER_URL,
         "base": request.script_root,
     }
 

@@ -451,6 +451,29 @@ class TutorTest(unittest.TestCase):
         self.assertEqual(other.get("/api/tutor/progress").json, {})
         self.assertEqual(app.test_client().get("/api/tutor/progress").status_code, 401)
 
+    # ---------------------------------------------------------------- menu AI Tutor di versi statis
+    def test_static_nav_links_to_server_tutor(self):
+        guest = app.test_client()
+        with mock.patch.object(app_module, "STATIC_SITE", True), mock.patch.object(app_module, "SERVER_URL", ""):
+            html = guest.get("/materi").get_data(as_text=True)
+        self.assertNotIn("AI Tutor", html)  # tanpa alamat server: tidak ada link mati
+        with mock.patch.object(app_module, "STATIC_SITE", True), \
+                mock.patch.object(app_module, "SERVER_URL", "https://lyznart-contoh.onrender.com"):
+            html = guest.get("/materi").get_data(as_text=True)
+        self.assertIn('href="https://lyznart-contoh.onrender.com/tutor" target="_blank" rel="noopener"', html)
+        html = self.c.get("/dashboard").get_data(as_text=True)  # versi server: menu biasa
+        self.assertIn('href="/tutor"', html)
+        self.assertNotIn("AI Tutor ↗", html)
+
+    def test_server_url_must_be_https(self):
+        import subprocess
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for bad in ("http://contoh.com", "javascript:alert(1)", "https://a.com/\"><script>"):
+            env = {**os.environ, "LYZNART_SERVER_URL": bad, "SQLITE_PATH": os.path.join(TMP, "x.db")}
+            r = subprocess.run([sys.executable, "-c", "import app"], cwd=root, env=env, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0, bad)
+            self.assertIn("LYZNART_SERVER_URL", r.stderr)
+
     def test_key_not_in_frontend_assets(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         for folder in ("templates", "static"):

@@ -2,6 +2,7 @@
 
     python tools/build_static.py            # build ke folder _site/
     python tools/build_static.py --deploy   # build + push ke branch gh-pages
+    python tools/build_static.py --server https://<nama>.onrender.com --deploy   # + menu AI Tutor ↗ ke server
 
 Website online:  https://nurainilyzna.github.io/LYZNART-sistemkoordinatkartesius/
 Versi statis menyimpan profil & progres siswa di browser (localStorage) melalui static/js/local.js.
@@ -20,6 +21,9 @@ BASE = "/" + REPO_NAME
 REMOTE = f"https://github.com/NurainiLyzna/{REPO_NAME}.git"
 
 os.environ["STATIC_SITE"] = "1"
+# --server https://<nama>.onrender.com → menu "AI Tutor ↗" mengarah ke versi server (AI Tutor butuh server)
+if "--server" in sys.argv:
+    os.environ["LYZNART_SERVER_URL"] = sys.argv[sys.argv.index("--server") + 1]
 os.environ["DATABASE_URL"] = ""
 os.environ["SQLITE_PATH"] = os.path.join(tempfile.mkdtemp(), "build.db")
 sys.path.insert(0, ROOT)
