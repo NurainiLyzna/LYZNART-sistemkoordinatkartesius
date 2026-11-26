@@ -16,7 +16,8 @@
   const store = (() => {
     let s;
     try { s = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { s = null; }
-    return Object.assign({ solved: {}, attempts: {}, hints: {}, reflections: {}, current: null }, s || {});
+    // last = diagnosis jawaban terakhir per soal {x, y, kind}, dipakai sebagai konteks AI
+    return Object.assign({ solved: {}, attempts: {}, hints: {}, reflections: {}, last: {}, current: null }, s || {});
   })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* penuh/diblokir */ } };
 
@@ -49,6 +50,7 @@
   if (!unlocked(cur.level)) cur = problems[0];
   let pick = null;          // titik jawaban siswa {x, y}
   let lastCheck = null;     // {x, y, kind}
+  let sentReason = "";      // alasan terakhir yang sudah dikirim ke Kak Lyz (hindari kirim ganda)
   let chat = [];            // riwayat percakapan untuk soal ini (extraneous: dimulai ulang tiap soal)
   let busy = false;
 
@@ -124,7 +126,7 @@
     $("probNext").disabled = idx === list.length - 1;
     $("ansX").value = ""; $("ansY").value = "";
     const reason = $("ansReason"); if (reason) reason.value = "";
-    pick = null; lastCheck = null;
+    pick = null; lastCheck = store.last[p.id] || null; sentReason = "";
     $("tutorReadout").textContent = "Ketuk bidang untuk menaruh titik jawabanmu.";
     $("feedback").hidden = true;
     $("hintList").innerHTML = "";
@@ -189,10 +191,12 @@
       const r = await post("/api/tutor/check", { problem_id: cur.id, x, y });
       store.attempts[cur.id] = (store.attempts[cur.id] || 0) + 1;
       lastCheck = { x, y, kind: r.kind };
+      store.last[cur.id] = lastCheck;
+      const reason = $("ansReason") ? $("ansReason").value.trim() : "";
       if (r.correct) {
         store.solved[cur.id] = [x, y];
-        const reason = $("ansReason") && $("ansReason").value.trim();
-        showFeedback(true, reason ? "Tepat sekali! Alasanmu juga sudah kamu tuliskan. Mantap!" : r.feedback);
+        showFeedback(true, reason && CFG.status.mode !== "off"
+          ? "Tepat sekali! Kak Lyz akan menanggapi alasanmu di kolom percakapan." : r.feedback);
         showReflection();
         renderLevels();
         if (solvedIn(cur.level) === Math.min(LOAD.intrinsic.unlock_after, byLevel(cur.level).length) && levels.includes(cur.level + 1)) {
@@ -202,6 +206,7 @@
         showFeedback(false, r.feedback);
       }
       save(); renderProgress(); draw();
+      discussReason(x, y, r.correct, reason);
     } catch (err) {
       showFeedback(false, err.message);
     } finally {
@@ -268,6 +273,21 @@
     if (lastCheck) { st.last = [lastCheck.x, lastCheck.y]; st.kind = lastCheck.kind; }
     return st;
   }
+  // Alasan siswa ikut dievaluasi Kak Lyz (germane load): dikirim sebagai pesan siswa, bukan ke system prompt
+  function discussReason(x, y, correct, reason) {
+    if (CFG.status.mode === "off") return;
+    if (reason && reason !== sentReason) {
+      if (busy) { bubble("system", "Kak Lyz masih menjawab. Setelah itu, tekan \"Cek alasanku\" ya."); return; }
+      sentReason = reason;
+      send("Aku menjawab (" + x + ", " + y + ")" + (correct ? " dan kata aplikasi jawabanku benar" : " tapi belum tepat") +
+        ". Alasanku: " + reason);
+    } else if (correct && !reason) {
+      const ask = "Hebat, jawabanmu tepat! Sekarang coba jelaskan ke Kak Lyz: bagaimana caramu menemukan titik itu?";
+      bubble("assistant", ask);
+      chat.push({ role: "assistant", content: ask });
+    }
+  }
+
   async function send(text) {
     text = text.trim();
     if (!text || busy) return;

@@ -114,8 +114,12 @@ PROBLEMS = [
                "Titik yang segaris tegak dengan A punya nilai x sama. Nilai y-nya ikut titik mana?"]},
     {"id": "t9", "level": 3, "topic": "Navigasi", "context": True,
      "text": "Sebuah robot pengantar barang berangkat dari (−4, −2). Ia bergerak 3 satuan ke atas, "
-             "6 satuan ke kanan, lalu 1 satuan ke bawah. Di mana robot berhenti? Titik itu ada di kuadran berapa?",
+             "6 satuan ke kanan, lalu 1 satuan ke bawah. Letakkan titik tempat robot berhenti. "
+             "Apakah titik itu berada di suatu kuadran? Jelaskan alasanmu.",
      "plot": [[-4, -2, "Start"]], "answer": (2, 0),
+     # dibahas lewat chat setelah titiknya benar (bagian ini tidak dinilai otomatis)
+     "follow_up": "Apakah titik (2, 0) berada di suatu kuadran? Siswa perlu menyadari bahwa titik dengan "
+                  "y = 0 terletak pada sumbu-x, bukan di kuadran mana pun.",
      "hints": ["Catat posisi robot setelah setiap gerakan, satu per satu.",
                "Gerakan ke atas dan ke bawah sama-sama mengubah y. Berapa total perubahan y?",
                "Perhatikan nilai y akhirnya. Apa artinya jika y = 0?"]},

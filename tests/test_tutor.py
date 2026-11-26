@@ -268,6 +268,27 @@ class TutorTest(unittest.TestCase):
         r = self.post("/api/tutor", {"messages": Q, "problem_id": "nope"})
         self.assertEqual(r.status_code, 400)
 
+    # ---------------------------------------------------------------- perbaikan audit A & C
+    def test_context_after_correct_is_consistent(self):  # A
+        import ai_tutor
+        from content.tutor import PROBLEM_BY_ID
+        st = app_module._tutor_state({"attempts": 2, "solved": True, "last": [6, 1], "kind": "correct"})
+        text = ai_tutor.context_prompt(PROBLEM_BY_ID["t4"], st)
+        self.assertIn("(6, 1) - benar", text)
+        self.assertNotIn("belum dicek", text)
+
+    def test_t9_follow_up(self):  # C
+        import ai_tutor
+        from content.tutor import PROBLEM_BY_ID
+        p = PROBLEM_BY_ID["t9"]
+        self.assertNotIn("kuadran berapa", p["text"])
+        self.assertIn("Apakah titik itu berada di suatu kuadran", p["text"])
+        self.assertNotIn("Pertanyaan lanjutan", ai_tutor.context_prompt(p, {"solved": False}))
+        self.assertIn("sumbu-x", ai_tutor.context_prompt(p, {"solved": True}))
+        html = self.c.get("/tutor").get_data(as_text=True)
+        self.assertNotIn("follow_up", html)  # memuat jawaban → tidak boleh sampai ke browser
+        self.assertNotIn("y = 0 terletak", html)
+
     def test_key_not_in_frontend_assets(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         for folder in ("templates", "static"):
