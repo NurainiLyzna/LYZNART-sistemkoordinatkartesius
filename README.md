@@ -120,6 +120,12 @@ python tools/git_sync.py "Perbarui materi"
 | `DATABASE_URL` | URL PostgreSQL; kosong = SQLite lokal |
 | `FLASK_ENV` | `production` di server |
 | `PORT` | Port server (diatur otomatis oleh Render) |
+| `DEEPSEEK_API_KEY` | API Key DeepSeek untuk AI Tutor. **Hanya di server** (`.env` lokal / dashboard Render), tidak pernah dikirim ke browser |
+| `DEEPSEEK_MODEL` | Model DeepSeek (bawaan `deepseek-flash`) |
+| `DEEPSEEK_BASE_URL`, `DEEPSEEK_TIMEOUT` | Opsional: URL API (bawaan `https://api.deepseek.com`) dan batas waktu (detik) |
+| `AI_TUTOR_MOCK` | `1` = mode mock untuk uji coba tanpa memanggil DeepSeek |
+
+> AI Tutor hanya berjalan pada versi server Flask (lokal / Render). Versi GitHub Pages tidak punya backend, sehingga tidak bisa menyimpan API Key secara aman.
 
 ## 📐 Cakupan Materi
 

@@ -4,6 +4,7 @@ Media pembelajaran Sistem Koordinat Kartesius untuk siswa kelas VIII SMP/MTs.
 import json
 import os
 import re
+import time
 from datetime import datetime, timezone
 from functools import wraps
 
@@ -16,6 +17,7 @@ from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,  
 from werkzeug.middleware.proxy_fix import ProxyFix  # noqa: E402
 from werkzeug.security import check_password_hash, generate_password_hash  # noqa: E402
 
+import ai_tutor  # noqa: E402
 import db  # noqa: E402
 from content.gamify import BADGES, GAMES, LEVELS, MATERI_SECTIONS, game_xp, level_info  # noqa: E402
 from content.questions import QUIZZES, grade, public_items  # noqa: E402
@@ -446,6 +448,42 @@ def api_stats():
         "latihan": [{"score": r["score"], "date": r["created_at"][:10]} for r in latihan[-10:]],
         "games": [{"name": GAMES[k]["name"], "score": games_best.get(k)} for k in GAMES],
     })
+
+
+# ---------------------------------------------------------------- AI Tutor (DeepSeek, hanya backend)
+TUTOR_LIMIT = (12, 60)  # maks 12 pesan per 60 detik per siswa (per proses server)
+_tutor_hits = {}
+
+
+def _tutor_rate_ok(uid):
+    now = time.monotonic()
+    hits = [t for t in _tutor_hits.get(uid, []) if now - t < TUTOR_LIMIT[1]]
+    ok = len(hits) < TUTOR_LIMIT[0]
+    if ok:
+        hits.append(now)
+    _tutor_hits[uid] = hits
+    return ok
+
+
+@app.get("/api/tutor/status")
+def api_tutor_status():
+    if STATIC_SITE:
+        abort(404)
+    return jsonify(ai_tutor.status())
+
+
+@app.post("/api/tutor")
+def api_tutor():
+    if STATIC_SITE:
+        abort(404)
+    user = current_user()  # before_request sudah memastikan siswa masuk
+    if not _tutor_rate_ok(user["id"]):
+        return jsonify({"error": "Pelan-pelan ya, coba kirim lagi dalam satu menit."}), 429
+    try:
+        result = ai_tutor.ask(_json().get("messages"))
+    except ai_tutor.TutorError as e:
+        return jsonify({"error": e.message}), e.status
+    return jsonify({"reply": result["reply"], "mode": result["mode"]})
 
 
 @app.get("/healthz")
